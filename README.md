@@ -2,15 +2,36 @@
 
 敵を殴って飛ばし、飛んだ敵を別の敵に当てて連鎖で吹っ飛ばす、横から見たアクションゲーム。Windows 用。絵は Blender の台本で作る。
 
-> **開発の状況: Phase 2(敵 6 種・攻撃・被弾・やり直し・詰め部屋・評価)。** 部屋 1-1〜1-8 を順に遊べます。
-> 1-1〜1-3 は教える部屋(敵は動かず攻撃しない)。1-4〜1-8 は敵ごとの確認用の仮の部屋で、区域 1 の 8 部屋は Phase 3 で作り直します。
-> 敵は形だけの絵です。タイトル・区域選択・結果・設定・一時停止の画面、保存、ボスはまだありません。名前は仮称です。
+> **開発の状況: Phase 3(区域 1 の 8 部屋とボス・画面一式・保存・設定・一時停止)。** タイトルから区域 1 を通しで遊べます。
+> 1-1〜1-3 は教える部屋(敵は動かず攻撃しない)、1-4〜1-7 は戦闘部屋、1-8 は詰め部屋、1-9 はボス部屋です。区域 2〜4 は Phase 4 で作ります。
+> 敵とボスは形だけの絵です(Blender の絵は Phase 5)。BGM はまだありません。名前は仮称です。
 
 ![Blender の台本で描いた自分の 3 つの動き(上から 殴る・待機・走る)](docs/phase0-player.png)
 
 ## 遊び方
 
-殴ると敵が飛び、止まった時に倒れます。飛んだ敵が別の敵に当たると、その敵も飛びます(連鎖)。部屋の敵を全部倒すと扉が開き、扉に入ると評価(S・A・B・C)が出て次の部屋へ進みます(1-8 の次は 1-1 に戻ります)。
+殴ると敵が飛び、止まった時に倒れます。飛んだ敵が別の敵に当たると、その敵も飛びます(連鎖)。部屋の敵を全部倒すと扉が開き、扉に入ると結果の画面(評価 S・A・B・C、最大連鎖・被弾・時間、新記録か)が出ます。
+
+## 画面
+
+| 画面 | 中身 |
+|---|---|
+| タイトル | はじめる(区域選択へ)・設定・おわる。保存が読めなかった時は 1 行出ます |
+| 区域選択 | 区域ごとの部屋(番号・種類・最高の評価)。選んでいる部屋の最高を下に出します。開いた区域の部屋は好きな順に遊べます。次の区域は前の区域のボスを倒すと開きます |
+| 部屋 | 左上に部屋の番号と体力、右上に詰め部屋の残り回数かボスの体力 |
+| 結果 | 評価・最大連鎖・被弾・時間・新記録。次の部屋へ・もう一度・区域選択へ |
+| 設定 | 効果音の音量(10% 刻み)・画面の揺れ(なし・半分・普通)・白い光(あり・なし)。変えるとすぐ効いて保存されます |
+| 一時停止 | つづける・部屋のやり直し・設定・区域選択へ。窓のフォーカスが外れた時と、ゲームパッドが抜けた時は自動で止まります |
+
+記録と設定は `%APPDATA%\Godot\app_userdata\KnockChain\save.json` に保存します。読めない時は `save.broken.json` に移して新しく始めます。
+
+## ボス(区域 1: ずしん親方)
+
+直接殴っても飛ばず、減りません。部屋に出続ける雑魚を溜め打ちで飛ばし、ボスに当てると体力が 1 減ります(爆風だけでは減りません)。体力 8。
+
+- 地響き: しゃがんで構え(「!」)、跳んで着地。同じ床に立っていると痛いので、落ちてくる所で跳んでかわします。同じ床の雑魚は浮くので、浮いた所を飛ばせます。
+- 突進: 構えてから自分の方へ突進します。避ける(K・B ボタン)の無敵の踏み込みで、ボスをすり抜けられます。
+- 雑魚が少なくなると、決まった場所から順に湧きます(自分のそばには湧きません)。
 
 敵の攻撃は、出る前に必ず予兆(頭の上の「!」と輪、爆発する敵は点滅)が 0.4 秒以上出ます。当たると体力(左上の丸)が 1 減り、少しの間点滅して無敵になります。体力が 0 になると、その部屋の最初からやり直しです。飛んでいる敵に当たっても痛くありません。
 
@@ -35,10 +56,15 @@
 | 殴る(押して溜め、離して打つ) | J | X |
 | 避ける(短い無敵の踏み込み) | K | B |
 | 部屋のやり直し(長押し) | R | Back |
+| 一時停止 | Esc | Start |
+| 画面: 選ぶ | 矢印・W A S D | 十字キー・左スティック |
+| 画面: 決定 | Enter・Space・J | A |
+| 画面: 戻る | Esc・K | B |
 
 - 殴るは押している長さで 弱打・溜め 1・溜め 2・溜め 3。弱打は浮かせるだけで倒しません。溜めている間は、自分の前に向きの印が出ます(色が段)。
 - 殴る向きは離した時の方向入力で 5 つ: 何も押さない = 前、上+横 = 前斜め上、上 = 上、空中で下+横 = 前斜め下、空中で下 = 下。
-- 起動の引数: `--room=1-5`(その部屋から始める)、`--shake=0|half|full`(画面の揺れ。既定は full)、`--no-flash`(白い光を切る)。例: `KnockChain.exe -- --room=1-6 --shake=0 --no-flash`
+- 起動の引数: `--room=1-5`(タイトルを飛ばしてその部屋から始める。確かめる時用)。例: `KnockChain.exe -- --room=1-9`。揺れと光は設定の画面で変えます。
+- キーの割り当ての変更(仕様書 FR-26、推奨)はまだありません。
 
 ## 動かすのに要る物
 
@@ -46,7 +72,7 @@
 |---|---|
 | Godot | 4.7.2(Windows の書き出しテンプレートも) |
 | Blender | 4.2 LTS(絵を作り直す時だけ) |
-| Python | 3.11 以上と Pillow(絵をシートにまとめる時だけ。効果音の合成は標準ライブラリだけ) |
+| Python | 3.11 以上と Pillow(絵をシートにまとめる時だけ。効果音の合成は標準ライブラリだけ)、fontTools(字体を絞り直す時だけ) |
 
 Godot と Blender の場所は環境変数 `GODOT`・`BLENDER` で渡します(無ければ PATH の `godot`・`blender`)。どのコマンドも窓を出しません。
 
@@ -54,27 +80,31 @@ Godot と Blender の場所は環境変数 `GODOT`・`BLENDER` で渡します(�
 python tools/gd.py import     # 最初に 1 回(取り込み)
 python tools/gd.py test       # テスト
 python tools/gd.py export     # build/KnockChain.exe を作る
-python tools/gd.py smoke      # 書き出した exe を窓なしで起動し、全部屋を記録のとおり自動で遊んで SMOKE_OK を見る
+python tools/gd.py smoke      # 書き出した exe を窓なしで起動し、タイトル → 設定 → 区域選択 → 区域 1 の全部屋(記録のとおり自動で遊ぶ・一時停止・結果の画面)→ 保存を読み直して SMOKE_OK を見る
 python tools/gd.py devsmoke   # 書き出さずに、開発版の Godot で同じ smoke(実行時エラーを拾う)
 python tools/gd.py art        # Blender で描き出し(art_out/)、シートにまとめる(assets/sprites/)
 python tools/gd.py run res://tools/check_rooms.gd       # 全部屋の検査
 python tools/gd.py run res://tools/bench_step.gd        # 敵 20 体が全部飛んでいる時の world.step() の時間
 python tools/gd.py run res://tools/try_replay.gd 1-2 "80:R,30:RH,300:"   # 部屋に入力の列を流して起きた事を見る
+python tools/gd.py run res://tools/boss_bot.gd 1-9       # ボスの部屋を bot に遊ばせて、通しの記録(inputs)を印字する
 python tools/gen_sfx.py       # 仮の効果音を合成(assets/sfx/)
+python tools/subset_font.py   # strings.gd を変えた後、同梱の字体を絞り直す(要 fontTools)
 ```
 
 ## 作り
 
 ```
-core/        画面に依存しないロジック(RefCounted)。world(1 部屋と step)・flight(飛び方と反射と当たり)・chain(連鎖と点)・enemy_kinds(敵 6 種の動き)・grade(評価)
-             player(自分の動き)・room_store(部屋の読み込みと検査)・replay(入力の記録)・balance(数値)・strings(文言)
-data/rooms/  部屋の json(区域ごとのフォルダ)
+core/        画面に依存しないロジック(RefCounted)。world(1 部屋と step・ボスと湧き)・flight(飛び方と反射と当たり)・chain(連鎖と点)・enemy_kinds(敵 6 種とボスの動き)
+             grade(評価と最高の残し方)・player(自分の動き)・room_store(部屋の読み込みと検査)・replay(入力の記録)・balance(数値)・strings(文言)
+save/        保存(save_store: user://save.json、壊れた物の退避)
+data/rooms/  部屋の json(区域ごとのフォルダ。ボスの部屋は waves に湧かせる雑魚の並び)
 data/replays/ 部屋を通しで遊ぶ入力の記録(テストと --smoke が使う)
-ui/          画面(main)・演出(fx: 揺れ・白い光・連鎖の表示)・シートの読み込み(sprites)・足元で立たせる絵(actor)
+ui/          画面の切り替え(main)・部屋(room_view)・タイトル・区域選択・結果・設定・一時停止(title / area_select / result / settings / pause、土台は screen)
+             演出(fx: 揺れ・白い光・連鎖の表示)・色と字体と見た目(kit)・シートの読み込み(sprites)・足元で立たせる絵(actor)
 audio/       効果音の再生(sfx)
 art_src/     Blender の台本(物ごと)と色の表(palette.py)
-tools/       gd.py(入口)・art/(描き出しとシート)・gen_sfx.py・check_rooms.gd・bench_step.gd・try_replay.gd
-assets/      シート(sprites/)と効果音(sfx/)
+tools/       gd.py(入口)・art/(描き出しとシート)・gen_sfx.py・subset_font.py・check_rooms.gd・bench_step.gd・try_replay.gd・boss_bot.gd
+assets/      シート(sprites/)・効果音(sfx/)・字体(fonts/。第三者の素材は THIRD-PARTY-NOTICES.md)
 tests/       自前のテストランナー(python tools/gd.py test)
 ```
 
@@ -84,4 +114,4 @@ tests/       自前のテストランナー(python tools/gd.py test)
 
 ## ライセンス
 
-MIT(LICENSE)。
+MIT(LICENSE)。同梱の字体 Noto Sans JP は SIL Open Font License 1.1(THIRD-PARTY-NOTICES.md)。

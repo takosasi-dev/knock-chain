@@ -10,10 +10,13 @@
   ],
   "player_start": [160, 640],
   "enemies": [
-    { "kind": "shield", "pos": [640, 612], "facing": -1 },
-    { "kind": "light", "pos": [1000, 614], "facing": -1 }
+    { "kind": "shield", "pos": [560, 612], "facing": -1 },
+    { "kind": "light", "pos": [650, 614], "facing": -1 },
+    { "kind": "light", "pos": [740, 614], "facing": -1 },
+    { "kind": "shield", "pos": [960, 612], "facing": -1 },
+    { "kind": "light", "pos": [1050, 614], "facing": -1 }
   ],
   "waves": [],
   "door": [1180, 640],
-  "grade": { "s_chain": 2, "a_chain": 1, "par_seconds": 40 }
+  "grade": { "s_chain": 3, "a_chain": 2, "par_seconds": 45 }
 }

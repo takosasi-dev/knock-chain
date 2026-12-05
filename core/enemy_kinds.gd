@@ -1,4 +1,4 @@
-# 敵 6 種の決まり(§9.6): 立っている間の動き(歩く・予兆・攻撃・休み)。予兆は必ず TELEGRAPH_MIN_TICKS 以上出す(FR-17)。
+# 敵 6 種とボスの決まり(§9.6): 立っている間の動き(歩く・予兆・攻撃・休み)。予兆は必ず TELEGRAPH_MIN_TICKS 以上出す(FR-17)。
 # think() は立っている敵 1 体を 1 tick 動かし、起きた事を out に足す。痛みを実際に与えるのは world.gd。
 # 位置と当たりはここと flight.gd・world.gd にだけ書く(§0)。数値は balance.gd。
 extends RefCounted
@@ -11,6 +11,7 @@ const Rng := preload("res://core/rng.gd")
 ## 立っている敵の 1 tick。ctx: {player_pos(足元), solids, bodies, rng, passive}。
 ## out に足す物: {type: "telegraph", id, ticks}(予兆を出し始めた) / {type: "strike", id, pos, r}(この tick に痛い円が出ている)
 ## / {type: "fuse", id}(爆発する敵の点滅が終わった。world が爆発させる) / {type: "shoot", id, pos, vel}(弾を 1 つ出す)
+## / {type: "stomp", id, pos, range, lift}(ボスが地響きで着地した。痛みと雑魚を浮かせるのは world)
 static func think(b: Flight.Body, ctx: Dictionary, out: Array) -> void:
 	if b.state != "stand":  # 浮く・飛ぶ・倒れたら、予兆も攻撃も取り消す
 		b.act = ""
@@ -23,6 +24,9 @@ static func think(b: Flight.Body, ctx: Dictionary, out: Array) -> void:
 		if b.turn_t >= B.SHIELD_TURN_TICKS:
 			b.facing = side
 			b.turn_t = 0
+		return
+	if Flight.is_boss(b.kind):
+		_boss(b, ctx, side, out)
 		return
 	if ctx["passive"]:
 		b.facing = side
@@ -157,8 +161,10 @@ static func _bomb(b: Flight.Body, ctx: Dictionary, out: Array) -> void:
 
 
 ## 浮遊: home を中心に横 8 の字に漂う(重力無し。壁に食い込む所へは動かない)。攻撃しない。
+## 弱打で浮いて止まった所が中心になるが、その高さは置いた所の高さへゆっくり戻す(弱打を重ねて届かない高さに止まらないように)。
 static func _floater(b: Flight.Body, ctx: Dictionary, side: int) -> void:
 	b.facing = side
+	b.home.y = move_toward(b.home.y, b.origin.y, B.FLOATER_RETURN * B.DT)
 	if b.act != "hover":
 		b.act = "hover"
 		b.act_t = 0
@@ -188,3 +194,53 @@ static func _shooter(b: Flight.Body, ctx: Dictionary, side: int, out: Array) -> 
 		b.act = "walk"
 		return
 	_windup(b, B.SHOOTER_WINDUP, out)
+
+
+## ボス(balance の BOSS): 自分へ歩く → 構え(予兆)→ pattern の順に地響きか突進 → 休み。直接殴っても飛ばない(Flight.repels)。
+static func _boss(b: Flight.Body, ctx: Dictionary, side: int, out: Array) -> void:
+	var p: Dictionary = B.BOSS[b.kind]
+	if b.act == "windup":
+		if not _windup_done(b):
+			return
+		if b.attack == "stomp":
+			b.act = "jump"
+			b.vel = Vector2(0, -float(p["stomp_jump"]))
+		else:
+			b.act = "attack"
+			b.act_t = int(p["rush_ticks"])
+	if b.act == "jump":  # 跳んで、置いた所の高さに着地する(ボスの部屋の床は平ら)
+		b.vel.y += B.G_PLAYER * B.DT
+		b.pos.y += b.vel.y * B.DT
+		if b.pos.y >= b.origin.y:
+			b.pos.y = b.origin.y
+			b.vel = Vector2.ZERO
+			out.append({"type": "stomp", "id": b.id, "pos": b.pos, "range": float(p["stomp_range"]), "lift": float(p["stomp_lift"])})
+			_boss_rest(b, p)
+		return
+	if b.act == "attack":
+		out.append({"type": "strike", "id": b.id, "pos": b.pos, "r": b.r})
+		b.act_t -= 1
+		if not walk(b, b.facing * float(p["rush_speed"]) * B.DT, ctx) or b.act_t <= 0:
+			_boss_rest(b, p)
+		return
+	if _resting(b):
+		return
+	b.facing = side
+	if b.act != "walk":
+		b.act = "walk"
+		b.act_t = int(p["walk_ticks"])
+	b.act_t -= 1
+	var player_pos: Vector2 = ctx["player_pos"]
+	if absf(player_pos.x - b.pos.x) > b.r:
+		walk(b, side * float(p["walk"]) * B.DT, ctx)
+	if b.act_t <= 0:
+		var pattern: Array = p["pattern"]
+		b.attack = pattern[b.turn % pattern.size()]
+		b.turn += 1
+		_windup(b, int(p[b.attack + "_windup"]), out)
+
+
+## 攻撃の後の休み。体力が半分以下なら短い。
+static func _boss_rest(b: Flight.Body, p: Dictionary) -> void:
+	b.act = "rest"
+	b.act_t = int(p["angry_rest"]) if b.hp * 2 <= int(p["hp"]) else int(p["rest"])

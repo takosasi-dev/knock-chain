@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "1-9",
+  "kind": "boss",
+  "hits_limit": null,
+  "solids": [
+    { "x": 0, "y": 640, "w": 1280, "h": 80 },
+    { "x": 0, "y": 0, "w": 32, "h": 640 },
+    { "x": 1248, "y": 0, "w": 32, "h": 640 }
+  ],
+  "player_start": [140, 640],
+  "enemies": [
+    { "kind": "boss_1", "pos": [900, 576], "facing": -1 },
+    { "kind": "light", "pos": [420, 614], "facing": -1 },
+    { "kind": "light", "pos": [560, 614], "facing": -1 }
+  ],
+  "waves": [
+    { "kind": "light", "pos": [640, 614], "facing": -1 },
+    { "kind": "bomb", "pos": [1150, 616], "facing": -1 },
+    { "kind": "light", "pos": [300, 614], "facing": 1 },
+    { "kind": "light", "pos": [1100, 614], "facing": -1 }
+  ],
+  "door": [1180, 640],
+  "grade": { "s_chain": 3, "a_chain": 2, "par_seconds": 90 }
+}

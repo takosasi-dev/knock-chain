@@ -1,0 +1,145 @@
+# 画面のテスト(窓なし): ゲームパッドの A でフォーカス中のボタンが押される・B で戻る・窓のフォーカスが外れた/パッドが抜けたら一時停止(FR-24)・
+# 一時停止の間は部屋の時計が止まる・読めない部屋は区域選択へ戻る(INV-8)・設定はすぐ効いて保存される(FR-25)・設定から演出の値(INV-7 の入口)。
+# main.gd を木に入れて動かす。保存は user://test_main/ を使う(本物の保存を触らない)。
+extends "res://tests/suite.gd"
+
+const B := preload("res://core/balance.gd")
+const Main := preload("res://ui/main.gd")
+const SaveStore := preload("res://save/save_store.gd")
+const DIR := "user://test_main"
+
+
+static func make_main() -> Main:
+	DirAccess.make_dir_recursive_absolute(DIR)
+	for f: String in DirAccess.get_files_at(DIR):
+		DirAccess.remove_absolute(DIR.path_join(f))
+	var m := Main.new()
+	m.save_path = DIR.path_join("save.json")
+	(Engine.get_main_loop() as SceneTree).root.add_child(m)
+	return m
+
+
+static func press(m: Main, ev: InputEvent) -> void:
+	for pressed: bool in [true, false]:
+		var e: InputEvent = ev.duplicate()
+		e.set("pressed", pressed)
+		m.get_viewport().push_input(e)
+
+
+static func pad(button: JoyButton) -> InputEventJoypadButton:
+	var e := InputEventJoypadButton.new()
+	e.button_index = button
+	return e
+
+
+func test_pad_a_presses_focused_button_and_b_goes_back() -> bool:
+	var m := make_main()
+	eq(m.screen, "title", "タイトルから始まる")
+	press(m, pad(JOY_BUTTON_A))
+	eq(m.screen, "areas", "A ボタンで「はじめる」が押される")
+	# 上下左右のフォーカスの移動は Godot が並びの位置で決める(窓なしのテストではフレームが進まず並びが決まらないので、--smoke で通す)
+	press(m, pad(JOY_BUTTON_A))
+	eq(m.screen, "room", "区域選択で A")
+	eq(m.room.room_id, "1-1", "最初に選んでいる部屋")
+	m.free()
+	m = make_main()
+	press(m, pad(JOY_BUTTON_A))
+	press(m, pad(JOY_BUTTON_B))
+	eq(m.screen, "title", "B ボタンで戻る")
+	m.free()
+	return true
+
+
+func test_auto_pause_on_focus_out_and_pad_unplug() -> bool:
+	var m := make_main()
+	m.play("1-1")
+	m.room._process(0.1)
+	var t0: int = m.room.world.tick
+	m.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	eq(m.screen, "pause", "窓のフォーカスが外れたら止まる")
+	ok(m.room.paused, "部屋が止まる")
+	var c0: int = m.room.clock
+	m.room._process(0.5)
+	eq(m.room.world.tick, t0, "止めている間は進まない")
+	eq(m.room.clock, c0, "部屋の時計も止まる(失敗の待ち・演出・長押し)")
+	m._on_pause("resume")
+	eq(m.screen, "room", "つづける")
+	m.room._process(0.1)
+	ok(m.room.world.tick > t0, "また進む")
+	m._on_joy_connection(0, false)
+	eq(m.screen, "pause", "ゲームパッドが抜けたら止まる")
+	m._on_pause("resume")
+	m._on_joy_connection(0, true)
+	eq(m.screen, "room", "つながった時は止めない")
+	# Esc(pause)で止めて、同じ Esc で開いてすぐ閉じない
+	var esc := InputEventAction.new()
+	esc.action = "pause"
+	esc.pressed = true
+	m.get_viewport().push_input(esc)
+	eq(m.screen, "pause", "Esc で止まる")
+	m.get_viewport().push_input(esc)
+	eq(m.screen, "room", "もう一度 Esc でつづける")
+	m.show_title()
+	m.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	eq(m.screen, "title", "部屋の外では止めない")
+	m.free()
+	return true
+
+
+func test_room_clock_keeps_fractions() -> bool:
+	# 1 フレームが 1 ms より短くても(垂直同期なしの速い PC)部屋の時計は進む
+	var m := make_main()
+	m.play("1-1")
+	var c0: int = m.room.clock
+	for i in 5000:
+		m.room._process(0.0004)
+	ok(absi(m.room.clock - c0 - 2000) <= 1, "0.4 ms × 5000 で約 2000 ms: %d" % (m.room.clock - c0))
+	m.free()
+	return true
+
+
+func test_inv8_bad_room_goes_back_to_area_select() -> bool:
+	var m := make_main()
+	m.play("7-7")
+	ok(m.room.world == null and m.room.room_error != "", "読み込まずに理由を出す")
+	m.room._process(float(B.ERROR_MS) / 1000.0 + 0.1)
+	eq(m.screen, "areas", "区域選択へ戻る")
+	m.free()
+	return true
+
+
+func test_settings_apply_now_and_save() -> bool:
+	var m := make_main()
+	m.show_settings("title")
+	var s: Control = m.current
+	s.step("shake", 1)  # 普通 → なし
+	s.step("flash", 1)
+	s.step("sfx", -1)
+	eq(m.room.fx.shake_scale, 0.0, "揺れ 0 がすぐ効く")
+	eq(m.room.fx.flash_on, false, "光なしがすぐ効く")
+	ok(absf(m.sfx.volume - 0.7) < 0.001, "音量がすぐ効く")
+	var again := SaveStore.new(m.save_path)
+	again.load_or_new()
+	eq(again.setting("shake"), "0", "揺れが保存される")
+	eq(again.setting("flash"), false, "光が保存される")
+	m.free()
+	eq(Main.effects_of({"shake": "half", "flash": true}), {"shake": 0.5, "flash": true}, "半分")
+	eq(Main.effects_of({"shake": "full", "flash": false}), {"shake": 1.0, "flash": false}, "普通・光なし")
+	return true
+
+
+func test_clear_shows_result_and_records() -> bool:
+	var m := make_main()
+	m.play("1-1")
+	m._on_cleared({"id": "1-1", "grade": "A", "max_chain": 2, "hurt": 0, "ticks": 900})
+	eq(m.screen, "result", "結果の画面")
+	eq(m.store.room_best("1-1")["grade"], "A", "記録した")
+	var w: Object = m.room.world
+	Input.action_press("restart")
+	m.room._process(0.6)
+	Input.action_release("restart")
+	ok(m.room.world == w, "結果の画面の間は長押しのやり直しが効かない(部屋が止まっている)")
+	m._on_result("next", "1-1")
+	eq(m.room.room_id, "1-2", "次の部屋へ")
+	m.free()
+	return true

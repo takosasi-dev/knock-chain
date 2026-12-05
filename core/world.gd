@@ -1,4 +1,4 @@
-# 1 部屋の全状態と step()(§9.2): 自分・敵・飛んでいる物・連鎖・ヒットストップ・被弾・弾・爆発・詰め部屋・扉と評価。core は ui を知らない。
+# 1 部屋の全状態と step()(§9.2): 自分・敵・飛んでいる物・連鎖・ヒットストップ・被弾・弾・爆発・詰め部屋・ボスと湧き・扉と評価。core は ui を知らない。
 # 敵を飛ばす入口は launch() 1 つ(自分の溜め打ちもテストもここを通す)。軌道と当たりは flight.gd、連鎖は chain.gd。
 # 同じ部屋・同じ種・同じ入力の列なら snapshot は毎回同じ(INV-1)。押した・離したは前の tick と比べて core が決める。
 extends RefCounted
@@ -36,6 +36,10 @@ var _bullet_seq := 0
 var _pending_booms: Array = []  # 爆発で飛ばされた爆発する敵の id。次の tick に爆発する(§10: 1 tick に 1 段ずつ広げる)
 var _aim_now := 0  # 溜めている間の向きの印(FR-4)のため、今の方向入力を覚える
 var _move_now := 0
+# ボスの部屋(FR-21): ボスの id(いなければ -1)と、waves から雑魚を湧かせる順番と最後に湧かせた tick
+var boss_id := -1
+var _wave_i := 0
+var _last_spawn := 0
 
 
 func _init(room_doc: Dictionary, seed_value: int) -> void:
@@ -46,17 +50,29 @@ func _init(room_doc: Dictionary, seed_value: int) -> void:
 		hits_left = int(room["hits_limit"])
 	solids = RoomStore.solids_of(room) + RoomStore.border_solids()
 	player = Player.new(Vector2(room["player_start"][0], room["player_start"][1]))
-	var i := 0
 	for en: Dictionary in room["enemies"]:
-		var b := Flight.Body.new()
-		b.id = i
-		b.kind = en["kind"]
-		b.pos = Vector2(en["pos"][0], en["pos"][1])
-		b.r = B.ENEMY_RADIUS[b.kind]
-		b.facing = int(en.get("facing", -1))
-		b.home = b.pos
-		enemies.append(b)
-		i += 1
+		var b := _add_body(en)
+		if Flight.is_boss(b.kind):
+			boss_id = b.id
+			b.hp = int(B.BOSS[b.kind]["hp"])
+
+
+## 敵を 1 体足す(部屋の最初と、ボスの部屋で湧かせる時)。id は配列の添字。倒れた敵も消さない(id がずれないように)。
+func _add_body(en: Dictionary) -> Flight.Body:
+	var b := Flight.Body.new()
+	b.id = enemies.size()
+	b.kind = en["kind"]
+	b.pos = Vector2(en["pos"][0], en["pos"][1])
+	b.r = Flight.radius_of(b.kind)
+	b.facing = int(en.get("facing", -1))
+	b.home = b.pos
+	b.origin = b.pos
+	enemies.append(b)
+	return b
+
+
+func boss() -> Flight.Body:
+	return enemies[boss_id] if boss_id >= 0 else null
 
 
 func state() -> String:
@@ -102,6 +118,7 @@ func step(input: Dictionary) -> void:
 			_explode(enemies[id], false)
 	_apply(Flight.step(enemies, solids))
 	_think()
+	_spawn()
 	_move_bullets()
 	if _state != "playing":
 		return
@@ -142,6 +159,75 @@ func _think() -> void:
 				_bullet_seq += 1
 				bullets.append({"id": _bullet_seq, "pos": a["pos"], "vel": a["vel"], "t": 0})
 				_events.append({"type": "shot", "id": _bullet_seq, "by": a["id"]})
+			"stomp":
+				_stomp(a)
+
+
+## ボスの地響き: 同じ床に立っている自分が横 range 以内なら痛い。同じ床に立っている雑魚は浮く(倒れない。D-4 の弱打と同じ浮き)。
+func _stomp(a: Dictionary) -> void:
+	var bs := boss()
+	var floor_y: float = a["pos"].y + bs.r
+	var range_x: float = a["range"]
+	_events.append({"type": "boss_stomp", "id": a["id"], "pos": _xy(a["pos"]), "range": range_x})
+	if player.on_ground and absf(player.pos.y - floor_y) < 2.0 and absf(player.pos.x - a["pos"].x) <= range_x:
+		hurt()
+	for e: Flight.Body in enemies:
+		if e != bs and e.state == "stand" and absf(e.pos.y + e.r - floor_y) < 2.0 and absf(e.pos.x - a["pos"].x) <= range_x:
+			e.state = "float"
+			e.vel = Vector2(0, -float(a["lift"]))
+
+
+## ボスの部屋で雑魚を湧かせる(FR-21): 生きている雑魚が min_minions より少なく、前に湧かせてから spawn_gap 経ったら、
+## waves の次の 1 体を置く。自分や生きている敵に重なる所なら、その次の場所を見る。
+func _spawn() -> void:
+	var bs := boss()
+	if bs == null or bs.state == "down":
+		return
+	var p: Dictionary = B.BOSS[bs.kind]
+	if tick - _last_spawn < int(p["spawn_gap"]):
+		return
+	var alive := enemies.filter(func(e: Flight.Body) -> bool: return e != bs and e.state != "down").size()
+	if alive >= int(p["min_minions"]) or alive + 1 >= B.MAX_ENEMIES:
+		return
+	var waves: Array = room["waves"]
+	for k in waves.size():  # 順番の場所がふさがっていたら次の場所を見る(全部ふさがっていたら、この tick は待つ)
+		var en: Dictionary = waves[(_wave_i + k) % waves.size()]
+		var pos := Vector2(en["pos"][0], en["pos"][1])
+		var r := Flight.radius_of(en["kind"])
+		if pos.distance_to(player.pos + Vector2(0, -B.PLAYER_H / 2.0)) < float(p["spawn_clear"]) + r:
+			continue
+		if enemies.any(func(e: Flight.Body) -> bool: return e.state != "down" and e.pos.distance_to(pos) < e.r + r):
+			continue
+		# ponytail: 倒れた敵の場所を使い回さず末尾に足す(ボス戦 1 回で数十体。重くなったら倒れた id を連鎖の外で使い回す)
+		var b := _add_body(en)
+		b.act = "rest"  # 湧いてすぐは動かない
+		b.act_t = int(p["spawn_grace"])
+		_wave_i += k + 1
+		_last_spawn = tick
+		_events.append({"type": "spawn", "id": b.id, "kind": b.kind, "pos": _xy(b.pos)})
+		return
+
+
+## 飛んできた敵がボスに当たった(D-8): 1 減らす。0 になったらボスも残りの雑魚も倒れ、扉が開く(world.step の「全員 down」で開く)。
+func _boss_hit(by: int) -> void:
+	var bs := boss()
+	if bs.state == "down":
+		return
+	bs.hp -= 1
+	_events.append({"type": "boss_hit", "id": bs.id, "by": by, "hp": bs.hp})
+	if bs.hp > 0:
+		return
+	_events.append({"type": "boss_down", "id": bs.id})
+	bullets.clear()
+	_pending_booms.clear()
+	for e: Flight.Body in enemies:
+		if e.state == "down":
+			continue
+		e.state = "down"
+		e.vel = Vector2.ZERO
+		e.act = ""
+		chain.on_down(e.id, e.kind)
+		_events.append({"type": "down", "id": e.id})
 
 
 ## 弾(撃つ敵): まっすぐ進む。壁・床・画面の枠に当たるか古くなったら消える。自分に当たったら被弾して消える(無敵の間は抜ける)。
@@ -220,12 +306,15 @@ func _strike(level: int, aim: String) -> void:
 	var best: Flight.Body = null
 	var best_d := INF
 	for b: Flight.Body in enemies:
-		if b.state != "stand" and b.state != "float":
+		if b.state != "stand" and b.state != "float" or b.id == boss_id:
 			continue
 		var d := center.distance_to(b.pos)
 		if d < float(a[2]) + b.r and d < best_d:
 			best = b
 			best_d = d
+	var bs := boss()  # ボスは、ほかに当たる敵がいない時だけ的にする(雑魚を殴ったつもりが大きいボスに吸われないように)
+	if best == null and bs != null and bs.state == "stand" and center.distance_to(bs.pos) < float(a[2]) + bs.r:
+		best = bs
 	if best == null:
 		return
 	_events.append({"type": "hit", "by": "player", "target": best.id, "level": level})
@@ -269,7 +358,10 @@ func _apply(raw: Array) -> void:
 				_events.append({"type": "collide", "a": r["a"], "b": r["b"]})
 				if r.get("repelled", false):
 					_events.append({"type": "block", "id": r["b"]})
-				if r["launched"] and chain.active:  # 連鎖の外(自分で爆発した敵に飛ばされた等)で飛んだ物は数えない(§9.7)
+				if r["b"] == boss_id:  # 直撃だけ削る(爆発する敵は当たって爆発する前の直撃で数える)
+					_boss_hit(r["a"])
+				# 連鎖の外(自分で爆発した敵に飛ばされた等)で飛んだ物は数えない(§9.7)。ボスが倒れて一緒に倒れた物も数えない
+				if r["launched"] and chain.active and enemies[r["b"]].state != "down":
 					_counted(enemies[r["b"]])
 			"explode":
 				_explode(enemies[r["id"]], false)
@@ -300,7 +392,7 @@ func snapshot() -> Dictionary:
 		"bullets": bullets.map(func(bl: Dictionary) -> Dictionary: return {"id": bl["id"], "pos": _xy(bl["pos"])}),
 		"chain": {"active": chain.active, "count": chain.count, "score": chain.score},
 		"hits_left": hits_left if hits_left >= 0 else null,  # 詰め部屋だけ
-		"boss": null,  # ボスは Phase 3・4
+		"boss": {"id": boss_id, "hp": boss().hp, "max": int(B.BOSS[boss().kind]["hp"])} if boss_id >= 0 else null,
 		"door": {"pos": room["door"], "open": door_open},
 	}
 

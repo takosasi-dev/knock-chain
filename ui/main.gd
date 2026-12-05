@@ -1,19 +1,19 @@
-# Phase 2 の画面: 部屋を順に遊ぶ。経った時間ぶん world.step() を回し(1 フレームの上限は balance)、snapshot を描き、events を演出と音に渡す。
-# 当たり・位置・連鎖は core だけが決める(INV-2)。扉で評価を出して次の部屋、失敗・長押しで今の部屋の最初から。起動引数 --room=1-5・--shake=0|half|full・--no-flash。
-# --smoke: 全部屋を記録(data/replays)のとおり自動で遊び(失敗したら記録の続きでやり直す)、期待した events が出たら SMOKE_OK と終了コード 0。
+# 画面の切り替え: タイトル → 区域選択 → 部屋 → 結果、設定・一時停止(§2・FR-23〜FR-25)。部屋は ui/room_view.gd、画面は ui/<名前>.gd。
+# 保存(save/save_store.gd)を読み、設定をすぐ効かせて書く。窓のフォーカスが外れた・ゲームパッドが抜けたら一時停止(FR-24)。
+# --smoke: タイトルから設定を 1 つ変え、区域選択 → 区域 1 の全部屋を記録のとおり自動で遊び(結果の画面を通る)、保存を読み直して見る。
 extends Node2D
 
 const B := preload("res://core/balance.gd")
 const S := preload("res://core/strings.gd")
-const World := preload("res://core/world.gd")
 const RoomStore := preload("res://core/room_store.gd")
-const Replay := preload("res://core/replay.gd")
-const Player := preload("res://core/player.gd")
-const Sprites := preload("res://ui/sprites.gd")
-const Actor := preload("res://ui/actor.gd")
-const Kit := preload("res://ui/kit.gd")
-const Fx := preload("res://ui/fx.gd")
+const SaveStore := preload("res://save/save_store.gd")
+const RoomView := preload("res://ui/room_view.gd")
 const Sfx := preload("res://audio/sfx.gd")
+const Title := preload("res://ui/title.gd")
+const AreaSelect := preload("res://ui/area_select.gd")
+const Result := preload("res://ui/result.gd")
+const Settings := preload("res://ui/settings.gd")
+const Pause := preload("res://ui/pause.gd")
 
 # キーボードとゲームパッドの初期の割り当て(§9.1)。[キー, ボタン, 軸, 軸の向き]
 const BINDINGS := {
@@ -25,33 +25,38 @@ const BINDINGS := {
 	"hit": [KEY_J, JOY_BUTTON_X, -1, 0.0],
 	"dodge": [KEY_K, JOY_BUTTON_B, -1, 0.0],
 	"restart": [KEY_R, JOY_BUTTON_BACK, -1, 0.0],
+	"pause": [KEY_ESCAPE, JOY_BUTTON_START, -1, 0.0],
+}
+# 画面の操作に足す物(Godot の既定は矢印・Enter・Space・Esc・十字キー・左スティック。A と B ボタンが無い)
+const UI_EXTRA := {
+	"ui_accept": [KEY_J, JOY_BUTTON_A],
+	"ui_cancel": [KEY_K, JOY_BUTTON_B],
+	"ui_up": [KEY_W, -1],
+	"ui_down": [KEY_S, -1],
+	"ui_left": [KEY_A, -1],
+	"ui_right": [KEY_D, -1],
 }
 
-var room_ids: Array = []
-var room_index := 0
-var world: World
-var snap: Dictionary = {}
-var fx := Fx.new()
+var save_path := "user://save.json"  # テストと --smoke は別の場所にする(本物の保存を触らない)
+var store: SaveStore
 var sfx: Sfx
-var view := Node2D.new()  # 部屋と敵と自分。揺れはこのノードの位置で出す
-var top := Node2D.new()  # 字(揺らさない)
-var actor: Actor
-var sheet: Dictionary = {}
-var hit_mark_frame := 0
-var room_error := ""
-var _acc := 0.0
-var _restart_ms := 0.0
-var _clear_at := -1
-var _player_anim := ""
+var room: RoomView
+var menus := CanvasLayer.new()
+var screen := ""  # "title" | "areas" | "room" | "result" | "settings" | "pause"
+var current: Control  # 今の画面(部屋の間は null か一時停止)
+var room_ids: Array = []
+var kinds := {}  # 部屋の id → 種類(区域選択のボタンに出す)
+var _settings_from := ""  # 設定をどこから開いたか(戻る先)
+var _pause_why := ""
 # --smoke
 var smoke := false
-var _smoke_inputs: Array = []
-var _smoke_pos := 0
+var _smoke_plan: Array = []  # [画面, 送る動作] の列。その画面が出て数フレーム後に動作を送る
+var _smoke_wait := 0
 var _smoke_seen := {"launch": 0, "collide": 0, "down": 0, "door_open": 0, "room_clear": 0, "telegraph": 0, "player_hurt": 0,
-	"block": 0, "explode": 0, "shot": 0, "bullet_break": 0, "room_fail": 0}
-var _smoke_grades: Array = []
+	"block": 0, "explode": 0, "shot": 0, "bullet_break": 0, "room_fail": 0, "boss_hit": 0, "boss_down": 0, "spawn": 0, "boss_stomp": 0}
+var _smoke_screens := {}
 var _smoke_best_chain := 0
-var _draws := 0  # 部屋と字を描いた回数(--smoke で描く所まで通ったかを見る)
+var _smoke_grades: Array = []
 
 
 static func register_inputs() -> void:
@@ -71,339 +76,288 @@ static func register_inputs() -> void:
 			axis.axis = b[2]
 			axis.axis_value = b[3]
 			InputMap.action_add_event(action, axis)
+	for action: String in UI_EXTRA:
+		var e: Array = UI_EXTRA[action]
+		var key := InputEventKey.new()
+		key.physical_keycode = e[0]
+		if not InputMap.action_has_event(action, key):
+			InputMap.action_add_event(action, key)
+		if int(e[1]) >= 0:
+			var pad := InputEventJoypadButton.new()
+			pad.button_index = e[1]
+			if not InputMap.action_has_event(action, pad):
+				InputMap.action_add_event(action, pad)
 
 
-## --room=1-5: その部屋から始める(区域選択は Phase 3。確認の手順のため)。無い部屋・指定なしは最初の部屋。
+## --room=1-5: その部屋から始める(確かめる時用)。無い部屋・指定なしは -1(タイトルから)。
 static func first_room_of(args: Array, ids: Array) -> int:
 	for a: String in args:
 		if a.begins_with("--room=") and a.trim_prefix("--room=") in ids:
 			return ids.find(a.trim_prefix("--room="))
-	return 0
+	return -1
+
+
+## 設定から演出の値へ(揺れ 0・半分・普通 → 0・0.5・1、白い光)。
+static func effects_of(settings: Dictionary) -> Dictionary:
+	return {"shake": float(B.SHAKE_LEVELS.get(str(settings["shake"]), 1.0)), "flash": bool(settings["flash"])}
 
 
 func _ready() -> void:
 	register_inputs()
 	var args := Array(OS.get_cmdline_user_args()) + Array(OS.get_cmdline_args())
 	smoke = "--smoke" in args
-	for a: String in args:
-		if a.begins_with("--shake="):
-			fx.shake_scale = float(B.SHAKE_LEVELS.get(a.trim_prefix("--shake="), 1.0))
-		elif a == "--no-flash":
-			fx.flash_on = false
+	if smoke:  # 本物の保存を触らない。前の回の残りで通らないよう、毎回消してから始める
+		save_path = "user://smoke/save.json"
+		for f: String in ["save.json", "save.broken.json"]:
+			DirAccess.remove_absolute("user://smoke".path_join(f))
+	store = SaveStore.new(save_path)
+	store.load_or_new()
 	sfx = Sfx.new()
 	add_child(sfx)
-	add_child(view)
-	add_child(top)
-	view.draw.connect(_draw_view)
-	top.draw.connect(_draw_top)
-	sheet = Sprites.load_sheet("player")
-	if not sheet.is_empty():
-		actor = Actor.new()
-		view.add_child(actor)
-		actor.setup(sheet, "idle")
-		var marks: Array = sheet["marks"]["hit"]
-		for i in marks.size():
-			if "hit" in marks[i]:
-				hit_mark_frame = i
+	room = RoomView.new()
+	room.sfx = sfx
+	room.smoke = smoke
+	room.visible = false
+	room.cleared.connect(_on_cleared)
+	room.load_failed.connect(show_areas)
+	room.event_seen.connect(_smoke_count)
+	add_child(room)
+	add_child(menus)
+	_apply_settings()
 	room_ids = RoomStore.list_ids()
-	_start_room(first_room_of(args, room_ids))
+	for id: String in room_ids:
+		var loaded := RoomStore.load_room(id)
+		kinds[id] = loaded["room"].get("kind", "") if loaded["errors"].is_empty() else ""
+	Input.joy_connection_changed.connect(_on_joy_connection)
 	if smoke:
-		get_tree().create_timer(B.SMOKE_TIMEOUT_SECONDS).timeout.connect(_smoke_end.bind(false))
+		_smoke_setup()
+	var first := first_room_of(args, room_ids)
+	if first >= 0 and not smoke:
+		play(room_ids[first])
+	else:
+		show_title()
 
 
-## retry が真なら同じ部屋のやり直し(--smoke では記録の続きを流す)。
-func _start_room(index: int, retry: bool = false) -> void:
-	room_index = index
-	_clear_at = -1
-	fx = _fresh_fx()
-	var loaded := RoomStore.load_room(room_ids[index]) if index < room_ids.size() else {"room": {}, "errors": ["?"]}
-	if not loaded["errors"].is_empty():  # INV-8: 読み込まずに理由を出す(区域選択は Phase 3。今は出して次の部屋へ)
-		room_error = "%s\n%s" % [S.ROOM_ERROR, "\n".join(loaded["errors"])]
-		push_warning(room_error)
-		world = null
-		_clear_at = Time.get_ticks_msec() + 2000
+func _apply_settings() -> void:
+	var fx := effects_of(store.data["settings"])
+	room.set_effects(fx["shake"], fx["flash"])
+	sfx.set_volume(float(store.setting("sfx")))
+
+
+func _set_screen(name: String, node: Control) -> void:
+	if current != null:  # すぐ木から外す(同じフレームの入力を古い画面が受けないように)
+		menus.remove_child(current)
+		current.queue_free()
+	current = node
+	screen = name
+	if node != null:
+		menus.add_child(node)
+		node.focus_first()
+	_smoke_wait = 0
+
+
+func show_title() -> void:
+	room.visible = false
+	room.world = null
+	var t := Title.new()
+	t.setup(store.broken)
+	t.chosen.connect(_on_title)
+	_set_screen("title", t)
+
+
+func _on_title(what: String) -> void:
+	match what:
+		"start":
+			show_areas("")
+		"settings":
+			show_settings("title")
+		"quit":
+			get_tree().quit(0)
+
+
+func show_areas(focus_id: String) -> void:
+	room.visible = false
+	room.world = null
+	room.paused = true
+	var a := AreaSelect.new()
+	a.setup(room_ids, kinds, store.data["rooms"], store.areas_open(), focus_id)
+	a.chosen.connect(_on_areas)
+	_set_screen("areas", a)
+
+
+func _on_areas(what: String) -> void:
+	if what.begins_with("room:"):
+		play(what.trim_prefix("room:"))
+	elif what == "back":
+		show_title()
+
+
+func play(id: String) -> void:
+	_set_screen("room", null)
+	room.visible = true
+	room.start(id)
+
+
+func show_settings(from: String) -> void:
+	_settings_from = from
+	var s := Settings.new()
+	s.setup(store.data["settings"], from == "pause")
+	s.setting_changed.connect(_on_setting_changed)
+	s.chosen.connect(_on_settings_back)
+	_set_screen("settings", s)
+
+
+## 設定はすぐ効いて保存される(FR-25)。
+func _on_setting_changed(key: String, value: Variant) -> void:
+	store.set_setting(key, value)
+	_apply_settings()
+
+
+func _on_settings_back(_what: String) -> void:
+	if _settings_from == "pause":
+		pause(_pause_why)
+	else:
+		show_title()
+
+
+## 一時停止(FR-24)。部屋を遊んでいる時だけ効く。why: "key"(自分で)・"focus"(窓)・"pad"(ゲームパッドが抜けた)。
+func pause(why: String) -> void:
+	if screen != "room" and screen != "settings":
 		return
-	room_error = ""
-	var rec := Replay.load_replay(room_ids[index]) if smoke else {}
-	world = World.new(loaded["room"], int(rec.get("seed", 1)))
-	if smoke and not retry:
-		_smoke_inputs = Replay.expand(rec.get("inputs", []))
-		_smoke_pos = 0
-	snap = world.snapshot()
+	_pause_why = why
+	room.paused = true
+	var p := Pause.new()
+	p.setup(why)
+	p.chosen.connect(_on_pause)
+	_set_screen("pause", p)
 
 
-func _fresh_fx() -> Fx:
-	var f := Fx.new()
-	f.shake_scale = fx.shake_scale
-	f.flash_on = fx.flash_on
-	return f
+func _on_pause(what: String) -> void:
+	match what:
+		"resume":
+			_set_screen("room", null)
+			room.paused = false
+		"restart":
+			_set_screen("room", null)
+			room.start(room.room_id)
+		"settings":
+			show_settings("pause")
+		"areas":
+			show_areas(room.room_id)
 
 
-func _read_input() -> Dictionary:
-	if smoke:
-		var i: Dictionary = _smoke_inputs[_smoke_pos] if _smoke_pos < _smoke_inputs.size() else Replay.input_of("")
-		_smoke_pos += 1
-		return i
-	var move := int(Input.is_action_pressed("move_right")) - int(Input.is_action_pressed("move_left"))
-	var aim := int(Input.is_action_pressed("aim_down")) - int(Input.is_action_pressed("aim_up"))
-	return {"move": move, "aim": aim, "jump": Input.is_action_pressed("jump"), "hit": Input.is_action_pressed("hit"),
-		"dodge": Input.is_action_pressed("dodge")}
+func _unhandled_input(event: InputEvent) -> void:
+	if screen == "room" and event.is_action_pressed("pause", false):
+		get_viewport().set_input_as_handled()
+		pause("key")
 
 
-func _process(delta: float) -> void:
-	var now := Time.get_ticks_msec()
-	if world != null and world.state() == "playing":
-		var steps := B.MAX_STEPS_PER_FRAME
-		if not smoke:
-			_acc += delta
-			steps = int(_acc * B.TICK_HZ)
-			if steps > B.MAX_STEPS_PER_FRAME:  # 長すぎるフレームは打ち切り、残りの時間は捨てる(§10)
-				steps = B.MAX_STEPS_PER_FRAME
-				_acc = 0.0
-			else:
-				_acc -= float(steps) / B.TICK_HZ
-		for i in steps:
-			world.step(_read_input())
-			for e: Dictionary in world.events():
-				_on_event(e, now)
-			if world.state() != "playing":  # 評価か失敗を出してから次へ(--smoke は待たない)
-				_clear_at = now + (B.NEXT_ROOM_MS if smoke else (B.FAIL_MS if world.state() == "failed" else B.RESULT_MS))
-				break
-		snap = world.snapshot()
-		fx.on_chain_count(int(snap["chain"]["count"]), now)
-	if _clear_at >= 0 and now >= _clear_at:
-		if world != null and world.state() == "failed":  # 体力 0・詰め部屋の失敗: 同じ部屋の最初から(FR-18・FR-20)
-			_start_room(room_index, true)
-		elif smoke and room_index == room_ids.size() - 1:
-			_smoke_end(true)
-			return
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and screen == "room" and not smoke:
+		pause("focus")
+
+
+func _on_joy_connection(_device: int, connected: bool) -> void:
+	if not connected and screen == "room":
+		pause("pad")
+
+
+## 部屋を抜けた: 記録して結果の画面へ。
+func _on_cleared(info: Dictionary) -> void:
+	var id: String = info["id"]
+	var was_open := store.areas_open()
+	var is_new := store.record_clear(id, info["grade"], int(info["max_chain"]), int(info["ticks"]), kinds.get(id, "") == "boss")
+	_smoke_grades.append(info["grade"])
+	var r := Result.new()
+	r.setup(info, store.room_best(id), is_new, _next_in_area(id) != "", store.areas_open() > was_open)
+	r.chosen.connect(_on_result.bind(id))
+	room.visible = false
+	room.paused = true  # 結果の画面の間は部屋を止める(長押しのやり直しも効かない)。次の start() で動く
+	_set_screen("result", r)
+
+
+func _on_result(what: String, id: String) -> void:
+	match what:
+		"next":
+			play(_next_in_area(id))
+		"retry":
+			play(id)
+		"areas", "back":
+			show_areas(id)
+
+
+## 同じ区域の次の部屋の id(最後なら "")。
+func _next_in_area(id: String) -> String:
+	var i := room_ids.find(id)
+	if i < 0 or i + 1 >= room_ids.size() or room_ids[i + 1].split("-")[0] != id.split("-")[0]:
+		return ""
+	return room_ids[i + 1]
+
+
+# --- --smoke ---------------------------------------------------------------
+
+func _smoke_setup() -> void:
+	get_tree().create_timer(B.SMOKE_TIMEOUT_SECONDS).timeout.connect(_smoke_end.bind(false))
+	var area1: Array = room_ids.filter(func(id: String) -> bool: return id.begins_with("1-"))
+	# タイトル → 設定で揺れを 1 つ変えて戻る → はじめる → 区域選択の最初の部屋
+	_smoke_plan = [["title", "ui_down"], ["title", "ui_accept"], ["settings", "ui_down"], ["settings", "ui_accept"], ["settings", "ui_cancel"],
+		["title", "ui_accept"], ["areas", "ui_accept"]]
+	# 1 つ目の部屋の途中で止めて、つづける
+	_smoke_plan.append(["room", "pause"])
+	_smoke_plan.append(["pause", "ui_accept"])
+	for i in area1.size():  # 結果の画面の最初のボタン(次の部屋へ。最後の部屋はもう一度なので、下へ 1 つ動かして区域選択へ)
+		if i + 1 < area1.size():
+			_smoke_plan.append(["result", "ui_accept"])
 		else:
-			_start_room((room_index + 1) % room_ids.size())
-	# やり直し(FR-27): 長押しで今の部屋の最初から
-	if not smoke and Input.is_action_pressed("restart"):
-		_restart_ms += delta * 1000.0
-		if _restart_ms >= B.RESTART_HOLD_MS:
-			_restart_ms = -INF  # 離すまでもう一度は効かない
-			_start_room(room_index)
-	elif not Input.is_action_pressed("restart"):
-		_restart_ms = 0.0
-	_update_actor()
-	view.position = fx.offset(now)
-	view.queue_redraw()
-	top.queue_redraw()
+			_smoke_plan.append(["result", "ui_down"])
+			_smoke_plan.append(["result", "ui_accept"])
+	_smoke_plan.append(["areas", "end"])
 
 
-func _on_event(e: Dictionary, now: int) -> void:
-	fx.on_event(e, now)
+func _process(_delta: float) -> void:
+	if not smoke or _smoke_plan.is_empty():
+		return
+	_smoke_screens[screen] = true
+	var step: Array = _smoke_plan[0]
+	if screen != step[0]:
+		return
+	_smoke_wait += 1
+	if _smoke_wait < B.SMOKE_MENU_FRAMES:
+		return
+	_smoke_plan.pop_front()
+	_smoke_wait = 0
+	if step[1] == "end":
+		_smoke_end(true)
+		return
+	for pressed: bool in [true, false]:
+		var ev := InputEventAction.new()
+		ev.action = step[1]
+		ev.pressed = pressed
+		Input.parse_input_event(ev)
+
+
+func _smoke_count(e: Dictionary) -> void:
 	if _smoke_seen.has(e["type"]):
 		_smoke_seen[e["type"]] += 1
-	match e["type"]:
-		"hit":
-			sfx.play("smash" if int(e["level"]) > 0 else "tap")
-		"launch":
-			if int(e["chain_index"]) >= 2:  # 連鎖の段ごとに音程を 1 段上げる(FR-11)
-				sfx.play("chain", mini(int(e["chain_index"]) - 2, B.CHAIN_PITCH_MAX))
-		"bounce":
-			sfx.play("bounce")
-		"down":
-			sfx.play("pop")
-		"chain_end":
-			_smoke_best_chain = maxi(_smoke_best_chain, int(e["count"]))
-			sfx.play("chain_end")
-		"door_open":
-			sfx.play("door")
-		"block":
-			sfx.play("block")
-		"explode":
-			sfx.play("boom")
-		"player_hurt":
-			sfx.play("hurt")
-		"shot":
-			sfx.play("shot")
-		"bullet_break":
-			sfx.play("tap")
-		"telegraph":
-			sfx.play("warn")
-		"room_fail":
-			sfx.play("fail")
-		"room_clear":
-			_smoke_grades.append(e["grade"])
-
-
-func _update_actor() -> void:
-	if actor == null or snap.is_empty():
-		return
-	var p: Dictionary = snap["player"]
-	actor.position = Vector2(p["pos"][0], p["pos"][1])
-	var anim: String = p["anim"]
-	var face: int = p["facing"]
-	match anim:
-		"charge":  # 殴るの構えのコマで止める
-			actor.show_anim("hit", face, maxi(hit_mark_frame - 1, 0), true)
-		"hit":  # 打ち込みのコマから流す(当たりの時刻は core が決める。絵は合わせるだけ)
-			if _player_anim != "hit":
-				actor.show_anim("hit", face, hit_mark_frame)
-			else:
-				actor.show_anim("hit", face, actor.frame)
-		"jump", "dodge":  # Phase 1 は跳ぶ・避けるの絵が無い(走るの 1 コマで止める)
-			actor.show_anim("run", face, 1, true)
-		_:
-			actor.show_anim(anim, face)
-	var inv: int = p["invuln"]  # 無敵の間は点滅(薄い・普通をくり返す)
-	actor.modulate.a = 0.35 if inv > 0 and (inv / B.HURT_BLINK_TICKS) % 2 == 1 else (0.7 if inv > 0 else 1.0)
-	_player_anim = anim
-
-
-func _draw_view() -> void:
-	_draws += 1
-	if world == null:
-		return
-	var now := Time.get_ticks_msec()
-	for r: Rect2 in RoomStore.solids_of(world.room):
-		view.draw_rect(r, Kit.C_SOLID)
-		view.draw_rect(Rect2(r.position, Vector2(r.size.x, 4)), Kit.C_SOLID_TOP)
-	var door := world.door_rect()
-	view.draw_rect(door, Kit.C_DOOR_OPEN if snap["door"]["open"] else Kit.C_DOOR_SHUT)
-	view.draw_rect(door, Kit.C_LINE, false, 3.0)
-	var lit := fx.flash_ids(now)
-	for e: Dictionary in snap["enemies"]:
-		_draw_enemy(e, now, int(e["id"]) in lit)
-	for bl: Dictionary in snap["bullets"]:
-		var bp := Vector2(bl["pos"][0], bl["pos"][1])
-		view.draw_circle(bp, B.BULLET_R + 2.0, Kit.C_LINE)
-		view.draw_circle(bp, B.BULLET_R, Kit.C_BULLET)
-	for ring: Dictionary in fx.boom_rings(now):  # 爆発の輪(半径は core の EXPLODE_RADIUS。広がって消える)
-		var rt: float = ring["t"]
-		view.draw_arc(ring["pos"], float(ring["radius"]) * (0.4 + 0.6 * rt), 0.0, TAU, 48, Color(Kit.C_BOOM, 1.0 - rt), 10.0 * (1.0 - rt) + 2.0)
-	var p: Dictionary = snap["player"]
-	if int(p["charge_level"]) >= 0:  # 溜めている間、向きの印を前に出す(FR-4)
-		var lv: int = p["charge_level"]
-		var c := Vector2(p["pos"][0], p["pos"][1] - B.PLAYER_H * 0.5)
-		var d := Player.aim_vector(p["aim"], int(p["facing"]))
-		var tip := c + d * (70.0 + 18.0 * lv)
-		var side := Vector2(-d.y, d.x) * 12.0
-		var col: Color = Kit.C_AIM[lv]
-		view.draw_line(c + d * 36.0, tip, col, 5.0, true)
-		view.draw_colored_polygon(PackedVector2Array([tip + d * 16.0, tip + side, tip - side]), col)
-
-
-## 形だけの敵(Phase 5 で Blender の絵にする)。種類ごとに色と飾り。予兆の間は「!」と輪(爆発する敵は点滅)。
-## 倒れたら目を回して縮み、消える。
-func _draw_enemy(e: Dictionary, now: int, lit: bool) -> void:
-	var c := Vector2(e["pos"][0], e["pos"][1])
-	var r: float = e["r"]
-	var a := 1.0
-	var kind: String = e["kind"]
-	var f: int = e["facing"]
-	if e["state"] == "down":
-		var t := fx.down_t(int(e["id"]), now)
-		if t < 0.0 or t >= 1.0:
-			return
-		a = 1.0 - t
-		r *= 1.0 - 0.4 * t
-	var line := Color(Kit.C_LINE, a)
-	var body := Color(Kit.C_ENEMY[kind], a)
-	var windup: bool = e["act"] == "windup" and e["state"] == "stand"
-	if kind == "bomb" and windup and (int(e["act_left"]) / 6) % 2 == 0:  # 点滅(予兆)
-		body = Color(Kit.C_WARN, a)
-	match kind:  # 体の後ろの飾り
-		"heavy":
-			for k: int in [-1, 1]:
-				var base := c + Vector2(k * r * 0.5, -r * 0.8)
-				view.draw_colored_polygon(PackedVector2Array([base + Vector2(-8, 4), base + Vector2(8, 4), base + Vector2(k * 6, -18)]), Color(Kit.C_HORN, a))
-		"floater":
-			for k: int in [-1, 1]:
-				view.draw_circle(c + Vector2(k * r * 1.05, -r * 0.3 + sin(now * 0.02) * 4.0), r * 0.42, Color(Kit.C_EYE_WHITE, a * 0.8))
-		"shooter":
-			view.draw_rect(Rect2(c + Vector2(f * r * 0.6 - (0.0 if f > 0 else r * 0.9), -6), Vector2(r * 0.9, 12)), line)
-		"bomb":
-			view.draw_line(c + Vector2(0, -r), c + Vector2(6, -r - 12), line, 3.0)
-			view.draw_circle(c + Vector2(6, -r - 14), 4.0, Color(Kit.C_FUSE, a))
-	view.draw_circle(c, r + 3.0, line)
-	view.draw_circle(c, r, body)
-	if kind == "shield":  # 盾(前)
-		view.draw_rect(Rect2(c + Vector2(f * (r - 2.0) - (0.0 if f > 0 else 12.0), -r * 1.0), Vector2(12, r * 2.0)), Color(Kit.C_SHIELD_PLATE, a))
-		view.draw_rect(Rect2(c + Vector2(f * (r - 2.0) - (0.0 if f > 0 else 12.0), -r * 1.0), Vector2(12, r * 2.0)), line, false, 3.0)
-	for k: int in [-1, 1]:
-		var eye := c + Vector2(f * r * 0.35 + k * r * 0.28, -r * 0.2)
-		if e["state"] == "down":
-			view.draw_arc(eye, r * 0.16, now * 0.02, now * 0.02 + 4.5, 10, Color(Kit.C_LINE, a), 2.0)
-		elif e["state"] == "fly":
-			view.draw_line(eye - Vector2(5, 5), eye + Vector2(5, 5), Kit.C_LINE, 3.0)
-			view.draw_line(eye - Vector2(5, -5), eye + Vector2(5, -5), Kit.C_LINE, 3.0)
-		else:
-			view.draw_circle(eye, r * 0.18, Kit.C_EYE_WHITE)
-			view.draw_circle(eye + Vector2(f * 2.5, 0), r * 0.09, Kit.C_LINE)
-	if lit:  # 白く光る 1 コマ(光を切ったら fx が空を返す。INV-7)
-		view.draw_circle(c, r + 3.0, Color(1, 1, 1, 0.9))
-	if windup:  # 予兆(FR-17): 頭の上の「!」と、縮んでいく輪
-		var k := float(e["act_left"]) / 60.0
-		view.draw_arc(c, r + 8.0 + 18.0 * clampf(k, 0.0, 1.0), 0.0, TAU, 32, Kit.C_WARN, 3.0)
-		view.draw_string_outline(ThemeDB.fallback_font, c + Vector2(-8, -r - 14), S.TELEGRAPH, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, 6, Kit.C_LINE)
-		view.draw_string(ThemeDB.fallback_font, c + Vector2(-8, -r - 14), S.TELEGRAPH, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Kit.C_WARN)
-	elif e["act"] == "attack" and e["state"] == "stand":  # 攻撃の当たりが出ている間
-		if kind == "light":
-			var fist := c + Vector2(f * float(B.LIGHT_PUNCH[0]), 0)
-			view.draw_circle(fist, float(B.LIGHT_PUNCH[1]) * 0.5, Kit.C_WARN)
-		else:
-			view.draw_arc(c, r + 6.0, 0.0, TAU, 32, Kit.C_WARN, 4.0)
-
-
-func _draw_top() -> void:
-	var font := ThemeDB.fallback_font
-	var now := Time.get_ticks_msec()
-	if room_error != "":
-		top.draw_string(font, Vector2(0, 340), room_error, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 26, Kit.C_TEXT)
-		return
-	if world == null:
-		return
-	top.draw_string(font, Vector2(48, 44), S.HUD_ROOM % world.room["id"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Kit.C_TEXT)
-	var hp: int = snap["player"]["hp"]
-	for i in B.PLAYER_HP:  # 体力の丸
-		top.draw_circle(Vector2(60 + i * 26, 66), 9.0, Kit.C_HP if i < hp else Kit.C_HP_EMPTY)
-	if snap["hits_left"] != null:  # 詰め部屋の残り回数(FR-20)
-		top.draw_string(font, Vector2(0, 44), S.HUD_PUZZLE, HORIZONTAL_ALIGNMENT_RIGHT, B.SCREEN_W - 48, 24, Kit.C_TEXT)
-		top.draw_string(font, Vector2(0, 76), S.HUD_HITS % int(snap["hits_left"]), HORIZONTAL_ALIGNMENT_RIGHT, B.SCREEN_W - 48, 28, Kit.C_DOOR_OPEN)
-	if not fx.result.is_empty():  # 部屋を抜けた時の評価(FR-22。結果の画面は Phase 3)
-		var g: String = fx.result["grade"]
-		top.draw_string_outline(font, Vector2(0, 330), S.RESULT % g, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 80, 12, Kit.C_LINE)
-		top.draw_string(font, Vector2(0, 330), S.RESULT % g, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 80, Kit.C_GRADE[g])
-		var detail := S.RESULT_DETAIL % [int(fx.result["max_chain"]), int(fx.result["hurt"]), float(fx.result["ticks"]) / B.TICK_HZ]
-		top.draw_string_outline(font, Vector2(0, 390), detail, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 30, 8, Kit.C_LINE)
-		top.draw_string(font, Vector2(0, 390), detail, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 30, Kit.C_TEXT)
-	if not fx.fail.is_empty():
-		var msg: String = S.FAIL[fx.fail["reason"]]
-		top.draw_string_outline(font, Vector2(0, 340), msg, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 56, 10, Kit.C_LINE)
-		top.draw_string(font, Vector2(0, 340), msg, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 56, Kit.C_HP)
-	var count: int = snap["chain"]["count"]
-	if snap["chain"]["active"] and count > 0:
-		var size := int(32 * fx.bump(now))
-		top.draw_string_outline(font, Vector2(0, 96), S.HUD_CHAIN % count, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, size, 8, Kit.C_LINE)
-		top.draw_string(font, Vector2(0, 96), S.HUD_CHAIN % count, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, size, Kit.C_TEXT)
-	var t := fx.popup_t(now)
-	if t >= 0.0:  # 連鎖の合計を 1 回だけ大きく出す(FR-12・D-12)
-		var fade := 1.0 if t < 0.7 else 1.0 - (t - 0.7) / 0.3
-		var pop := 1.0 + 0.35 * maxf(0.0, 1.0 - t * 6.0)
-		var y := 250.0 - 30.0 * t
-		var big := int(72 * pop)
-		var text := S.POPUP % int(fx.popup["count"])
-		top.draw_string_outline(font, Vector2(0, y), text, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, big, 12, Color(Kit.C_LINE, fade))
-		top.draw_string(font, Vector2(0, y), text, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, big, Color(Kit.C_DOOR_OPEN, fade))
-		var score := S.POPUP_SCORE % int(fx.popup["score"])
-		top.draw_string_outline(font, Vector2(0, y + 52), score, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 36, 8, Color(Kit.C_LINE, fade))
-		top.draw_string(font, Vector2(0, y + 52), score, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 36, Color(Kit.C_TEXT, fade))
+	if e["type"] == "chain_end":
+		_smoke_best_chain = maxi(_smoke_best_chain, int(e["count"]))
 
 
 func _smoke_end(finished: bool) -> void:
-	var cleared: int = _smoke_seen["room_clear"]
+	var area1: Array = room_ids.filter(func(id: String) -> bool: return id.begins_with("1-"))
 	var counts := " ".join(_smoke_seen.keys().map(func(k: String) -> String: return "%s=%d" % [k, _smoke_seen[k]]))
-	print("SMOKE rooms=%d %s best_chain=%d grades=%s sfx=%d draws=%d" % [room_ids.size(), counts, _smoke_best_chain,
-		"".join(_smoke_grades), sfx.played, _draws])
-	# 全部屋を抜け、Phase 2 で足した物(予兆・被弾・跳ね返し・爆発・弾・失敗とやり直し・評価)が 1 回以上出たこと
-	var ok: bool = finished and cleared == room_ids.size() and cleared >= 8 and _smoke_best_chain >= 3 and _smoke_seen["collide"] > 0
-	for k: String in ["telegraph", "player_hurt", "block", "explode", "shot", "room_fail"]:
+	var saved := SaveStore.new(save_path)  # 書いた保存を読み直して見る
+	saved.load_or_new()
+	print("SMOKE rooms=%d %s best_chain=%d grades=%s screens=%s saved_rooms=%d areas_open=%d shake=%s sfx=%d" % [area1.size(), counts,
+		_smoke_best_chain, "".join(_smoke_grades), ",".join(_smoke_screens.keys()), saved.data["rooms"].size(), saved.areas_open(),
+		saved.setting("shake"), sfx.played])
+	var ok: bool = finished and not saved.broken and area1.size() == 9 and _smoke_seen["room_clear"] == area1.size()
+	ok = ok and area1.all(func(id: String) -> bool: return saved.data["rooms"].has(id)) and saved.areas_open() == 2
+	ok = ok and saved.setting("shake") != "full" and _smoke_best_chain >= 3 and _smoke_seen["collide"] > 0
+	for k: String in ["telegraph", "player_hurt", "block", "explode", "shot", "room_fail", "boss_hit", "boss_down", "spawn", "boss_stomp"]:
 		ok = ok and _smoke_seen[k] > 0
-	ok = ok and _smoke_grades.size() == cleared and _smoke_grades.all(func(g: String) -> bool: return g in ["S", "A", "B", "C"])
+	for s: String in ["title", "settings", "areas", "room", "pause", "result"]:
+		ok = ok and _smoke_screens.has(s)
 	if ok:
 		print("SMOKE_OK")
 	get_tree().quit(0 if ok else 1)

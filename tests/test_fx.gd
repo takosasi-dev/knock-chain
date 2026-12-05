@@ -115,8 +115,8 @@ func test_room_arg_picks_start_room() -> bool:
 	var ids := ["1-1", "1-2", "1-3", "1-4"]
 	eq(main.first_room_of(["--room=1-3"], ids), 2, "--room=1-3")
 	eq(main.first_room_of(["--shake=0", "--room=1-4"], ids), 3, "ほかの引数と混ざっても")
-	eq(main.first_room_of(["--room=9-9"], ids), 0, "無い部屋は最初から")
-	eq(main.first_room_of([], ids), 0, "指定なし")
+	eq(main.first_room_of(["--room=9-9"], ids), -1, "無い部屋はタイトルから")
+	eq(main.first_room_of([], ids), -1, "指定なしはタイトルから")
 	return true
 
 

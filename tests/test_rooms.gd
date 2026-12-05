@@ -38,7 +38,7 @@ static func play_frames(room_id: String) -> Dictionary:
 
 func test_rooms_exist_with_replays() -> bool:
 	var ids := RoomStore.list_ids()
-	for id: String in ["1-1", "1-2", "1-3", "1-4", "1-5", "1-6", "1-7", "1-8"]:
+	for id: String in ["1-1", "1-2", "1-3", "1-4", "1-5", "1-6", "1-7", "1-8", "1-9"]:
 		ok(id in ids, "部屋 %s がある" % id)
 	for id: String in ids:
 		ok(not Replay.load_replay(id).is_empty(), "部屋 %s の通しの記録がある" % id)
@@ -105,20 +105,46 @@ static func types_of(id: String) -> Array:
 	return play(id)["events"].map(func(e: Dictionary) -> String: return e["type"])
 
 
-## 確認用の部屋 1-4〜1-8: 敵ごとに「この並びでこう動き、こう倒せる」が記録で起きる(依頼者への確認の手順と同じ流れ)。
-func test_phase2_rooms_show_each_enemy() -> bool:
-	var t4 := types_of("1-4")
-	ok("telegraph" in t4 and t4.count("launch") >= 2, "1-4: 重い敵が構え、溜め 3 で飛んで軽い敵と 2 連鎖")
+static func best_chain_of(ev: Array) -> int:
+	var best := 0
+	for e: Dictionary in ev:
+		if e["type"] == "chain_end":
+			best = maxi(best, int(e["count"]))
+	return best
+
+
+## 区域 1 の 1-4〜1-9: 部屋ごとの狙いの連鎖が記録で起きる(依頼者が遊ぶ手順の「見どころ」と同じ流れ)。
+func test_area1_rooms_play_as_designed() -> bool:
+	var r4 := play("1-4")
+	ok("telegraph" in r4["events"].map(func(e: Dictionary) -> String: return e["type"]) and best_chain_of(r4["events"]) >= 4,
+		"1-4: 重い敵が構え、溜め 3 で後ろの 3 体まで 4 連鎖")
 	var t5 := types_of("1-5")
-	ok("block" in t5 and t5.count("launch") >= 2, "1-5: 盾の前は跳ね返し、後ろからは飛ぶ")
-	var t6 := types_of("1-6")
-	ok("explode" in t6 and t6.count("launch") >= 3, "1-6: 爆発する敵が爆発して 3 連鎖")
-	var t7 := types_of("1-7")
-	ok("shot" in t7 and "bullet_break" in t7 and "player_hurt" in t7, "1-7: 弾を撃ち、殴ると消え、当たると痛い")
+	ok("block" in t5 and best_chain_of(play("1-5")["events"]) >= 3, "1-5: 上から盾を越えて 3 連鎖、前からの飛び物は跳ね返す")
+	var r6 := play("1-6")
+	ok(r6["events"].any(func(e: Dictionary) -> bool: return e["type"] == "explode") and best_chain_of(r6["events"]) >= 4, "1-6: 爆発で 4 連鎖")
+	var r7 := play("1-7")
+	ok(r7["events"].any(func(e: Dictionary) -> bool: return e["type"] == "shot") and best_chain_of(r7["events"]) >= 4, "1-7: 浮遊から撃つ敵まで 4 連鎖")
 	var r8 := play("1-8")
 	eq(r8["tries"], 2, "1-8: 1 回目は失敗して最初から")
 	ok(r8["events"].any(func(e: Dictionary) -> bool: return e["type"] == "room_fail" and e["reason"] == "hits"), "1-8: 回数を使い切って失敗")
-	ok(r8["events"].any(func(e: Dictionary) -> bool: return e["type"] == "chain_end" and e["count"] >= 4), "1-8: 1 回の殴りで 4 連鎖")
+	ok(best_chain_of(r8["events"]) >= 6, "1-8: 1 回の殴りで 6 連鎖")
+	var r9 := play("1-9")
+	var t9: Array = r9["events"].map(func(e: Dictionary) -> String: return e["type"])
+	ok(t9.count("boss_hit") >= int(B.BOSS["boss_1"]["hp"]) and "boss_down" in t9 and "spawn" in t9 and "boss_stomp" in t9,
+		"1-9: 雑魚が湧き、地響きがあり、飛ばした雑魚でボスを倒す")
+	eq(RoomStore.load_room("1-9")["room"]["kind"], "boss", "1-9 はボスの部屋")
+	return true
+
+
+## AC-10 のうち区域 1: 部屋 8 とボス部屋 1、詰め部屋が 1 つ以上(区域 2〜4 は Phase 4)。
+func test_area1_has_eight_rooms_and_boss() -> bool:
+	var kinds := {}
+	for id: String in RoomStore.list_ids().filter(func(i: String) -> bool: return i.begins_with("1-")):
+		var k: String = RoomStore.load_room(id)["room"]["kind"]
+		kinds[k] = kinds.get(k, 0) + 1
+	eq(kinds.get("boss", 0), 1, "ボス部屋 1")
+	eq(kinds.get("battle", 0) + kinds.get("puzzle", 0), 8, "部屋 8")
+	ok(kinds.get("puzzle", 0) >= 1, "詰め部屋がある")
 	return true
 
 

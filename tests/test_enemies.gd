@@ -422,6 +422,30 @@ func test_floater_weak_hit_drifts_and_settles_midair() -> bool:
 	return true
 
 
+func test_floater_returns_to_its_height() -> bool:
+	# 上へ弱打で浮かせても、漂う中心の高さは置いた所へゆっくり戻る(弱打を重ねて届かない高さに止まらない。Phase 3 の直し)
+	var w := live("floater", [[430, 500]], [430, 640])
+	var b: Flight.Body = w.enemies[0]
+	run(w, "", 2)
+	run(w, "UH", 2)
+	run(w, "U", 1)
+	eq(b.state, "float", "弱打で浮く")
+	for i in 240:
+		if b.state == "stand":
+			break
+		run(w, "", 1)
+	ok(b.state == "stand" and b.home.y < 500.0 - 50.0, "上で止まって漂う: home.y=%f" % b.home.y)
+	var back := ceili((500.0 - b.home.y) / B.FLOATER_RETURN * B.TICK_HZ) + 2
+	run(w, "", back)
+	eq(b.home.y, 500.0, "%d tick で元の高さへ戻る" % back)
+	# 戻った後は地上から上の弱打が届く(中心の真下へ寄って殴る)
+	w.player.pos.x = b.pos.x
+	var ev := run(w, "UH", 2)
+	ev.append_array(run(w, "U", 1))
+	eq(count(ev, "hit"), 1, "地上から届く")
+	return true
+
+
 func test_shooter_shoots_after_telegraph_and_bullet_hurts() -> bool:
 	var w := live("shooter", [[900, 614]])
 	var ev := run(w, "", 400)

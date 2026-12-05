@@ -1,6 +1,8 @@
 # 部屋の json(data/rooms/<区域>/<番号>.json、§9.4)の一覧・読み込み・検査。検査を通らない部屋は理由を返して読み込まない(INV-8)。
 # 位置の決まり: 敵の pos は当たりの円の中心、player_start と door は足元(床の上の点)。
 # §9.4 に無い欄: "passive": true の部屋は敵が歩かず攻撃しない(1-1〜1-3 の教える部屋)。詰め部屋は書かなくても攻撃しない(D-10)。
+# ボスの部屋(kind "boss"): enemies にボス(balance の BOSS にある種類)をちょうど 1 体、waves に湧かせる雑魚の並び
+# [{kind, pos, facing}, ...](順にくり返す。形は enemies と同じ)を 1 つ以上。ほかの部屋は waves が空でボスを置かない。
 extends RefCounted
 
 const B := preload("res://core/balance.gd")
@@ -95,18 +97,24 @@ static func validate(room: Dictionary, seen_ids: Dictionary = {}) -> Array:
 	var enemies: Array = room["enemies"]
 	if enemies.size() > B.MAX_ENEMIES:
 		e.append("%s: 敵が %d 体(%d 体まで)" % [id, enemies.size(), B.MAX_ENEMIES])
-	for i in enemies.size():
-		var en: Variant = enemies[i]
-		if typeof(en) != TYPE_DICTIONARY or not _num_pair(en.get("pos")):
-			e.append("%s: 敵 %d の形が違う" % [id, i])
-			continue
-		if not B.ENEMY_RADIUS.has(en.get("kind")):
-			e.append("%s: 敵 %d の種類 %s はまだ無い" % [id, i, en.get("kind")])
-			continue
-		var c := Vector2(en["pos"][0], en["pos"][1])
-		var r: float = B.ENEMY_RADIUS[en["kind"]]
-		if not _inside_screen(Rect2(c - Vector2(r, r), Vector2(r, r) * 2)) or Flight.circle_hits(c, r, solids):
-			e.append("%s: 敵 %d が壁に埋まっているか画面の外" % [id, i])
+	_check_bodies(e, id, "敵", enemies, solids, true)
+	var bosses := enemies.filter(func(en: Variant) -> bool: return typeof(en) == TYPE_DICTIONARY and B.BOSS.has(en.get("kind"))).size()
+	var waves: Variant = room.get("waves", [])
+	if typeof(waves) != TYPE_ARRAY:
+		e.append("%s: waves が配列でない" % id)
+	elif kind == "boss":
+		if bosses != 1:
+			e.append("%s: ボスの部屋にボスが %d 体(1 体のはず)" % [id, bosses])
+		if waves.is_empty():
+			e.append("%s: ボスの部屋の waves が空(雑魚が出続ける = FR-21)" % id)
+		if room.get("passive", false):
+			e.append("%s: ボスの部屋が passive" % id)
+		_check_bodies(e, id, "waves", waves, solids, false)
+	else:
+		if bosses > 0:
+			e.append("%s: ボスの部屋でないのにボスがいる" % id)
+		if not waves.is_empty():
+			e.append("%s: ボスの部屋でないのに waves がある" % id)
 	var ps := Vector2(room["player_start"][0], room["player_start"][1])
 	var pbox := Rect2(ps.x - B.PLAYER_W / 2.0, ps.y - B.PLAYER_H, B.PLAYER_W, B.PLAYER_H)
 	if not _inside_screen(pbox) or solids.any(func(r: Rect2) -> bool: return r.intersects(pbox)):
@@ -116,6 +124,22 @@ static func validate(room: Dictionary, seen_ids: Dictionary = {}) -> Array:
 	if not on_floor:
 		e.append("%s: 扉が床の上にない" % id)
 	return e
+
+
+## 敵の並び(enemies か waves)の形・種類・壁に埋まっていないかを見る。boss_ok が偽ならボスの種類を落とす。
+static func _check_bodies(e: Array, id: String, what: String, list: Array, solids: Array, boss_ok: bool) -> void:
+	for i in list.size():
+		var en: Variant = list[i]
+		if typeof(en) != TYPE_DICTIONARY or not _num_pair(en.get("pos")):
+			e.append("%s: %s %d の形が違う" % [id, what, i])
+			continue
+		if not (B.ENEMY_RADIUS.has(en.get("kind")) or (boss_ok and B.BOSS.has(en.get("kind")))):
+			e.append("%s: %s %d の種類 %s はまだ無い" % [id, what, i, en.get("kind")])
+			continue
+		var c := Vector2(en["pos"][0], en["pos"][1])
+		var r := Flight.radius_of(en["kind"])
+		if not _inside_screen(Rect2(c - Vector2(r, r), Vector2(r, r) * 2)) or Flight.circle_hits(c, r, solids):
+			e.append("%s: %s %d が壁に埋まっているか画面の外" % [id, what, i])
 
 
 static func _inside_screen(r: Rect2) -> bool:

@@ -5,7 +5,7 @@ Godot の場所は環境変数 GODOT、Blender は BLENDER(無ければ PATH の
     python tools/gd.py import
     python tools/gd.py test [test_core ...]
     python tools/gd.py export          build/KnockChain.exe を作る
-    python tools/gd.py smoke           書き出した exe を --headless --smoke で起動し(1-1〜1-3 を記録のとおり自動で遊ぶ)、終了コード 0 と SMOKE_OK を見る
+    python tools/gd.py smoke           書き出した exe を --headless --smoke で起動し(タイトルから区域 1 の全部屋を記録のとおり自動で遊ぶ)、終了コード 0 と SMOKE_OK を見る
     python tools/gd.py devsmoke        書き出さずに、開発版の Godot で同じ smoke を回す(実行時エラーを SCRIPT ERROR で拾う)
     python tools/gd.py art [<物> ...]  Blender で描き出し(art_out/)、シートにまとめる(assets/sprites/)
     python tools/gd.py run res://tools/<スクリプト>.gd [引数 ...]

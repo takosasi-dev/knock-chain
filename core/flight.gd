@@ -20,8 +20,21 @@ class Body:
 	var act := ""
 	var act_t := 0  # act の残り tick(hover は進んだ tick)
 	var home := Vector2.ZERO  # 浮遊の敵が漂う中心
+	var origin := Vector2.ZERO  # 置いた所(浮遊の敵は漂う中心の高さをここへゆっくり戻す)
 	var turn_t := 0  # 盾の敵が向き直るまでの tick
 	var wander := 0  # 爆発する敵のうろつく向き(0 はまだ決めていない)
+	# ボスだけが使う(balance の BOSS)
+	var hp := 0
+	var attack := ""  # 構えている攻撃(pattern の 1 つ)
+	var turn := 0  # 次の攻撃が pattern の何番目か
+
+
+static func is_boss(kind: String) -> bool:
+	return B.BOSS.has(kind)
+
+
+static func radius_of(kind: String) -> float:
+	return float(B.BOSS[kind]["r"]) if is_boss(kind) else float(B.ENEMY_RADIUS[kind])
 
 
 ## 来た物を跳ね返すか(§9.6): 重い敵は速さが HEAVY_MIN_SPEED より遅いと飛ばない。盾の敵は前から来た物を跳ね返す(FR-16)。
@@ -29,6 +42,8 @@ class Body:
 ## 上から = 下向きが 45 度以上(通す。空中からの「前斜め下」の殴りは盾を越える)。
 ## 殴り(world.gd)・飛んできた敵(下の _hit_bodies)・爆発で同じ決まりを使う。
 static func repels(t: Body, dir: Vector2, speed: float) -> bool:
+	if is_boss(t.kind):  # ボスは何が来ても飛ばない(D-8。飛んできた敵はボスの面で反射する = §10)
+		return true
 	if t.kind == "heavy":
 		return speed < B.HEAVY_MIN_SPEED
 	if t.kind == "shield":

@@ -77,6 +77,7 @@ const FLOATER_DRIFT := [60.0, 12.0]  # 漂う幅(横・縦の振れ px)。中心
 const FLOATER_PERIOD := 360  # 横に 1 往復する tick(縦はその倍の速さ)
 const FLOATER_DRAG := 0.95  # 弱打で浮いた時、1 tick ごとに残る速さの割合(重力の代わりに減って止まる)
 const FLOATER_SETTLE := 40.0  # 浮いてこれより遅くなったら、その場で漂い直す
+const FLOATER_RETURN := 45.0  # 漂う中心の高さを、置いた所の高さへ戻す速さ(px/秒。Phase 3 で足した)
 # 撃つ: 離れて弾を撃つ。弾は殴ると消える(打ち返しは無い)
 const SHOOTER_KEEP := 300.0  # 横の距離がこれより近いと離れる方へ歩く(歩けなければ撃つ)
 const SHOOTER_WALK := 70.0
@@ -85,6 +86,35 @@ const SHOOTER_REST := 150
 const BULLET_SPEED := 360.0
 const BULLET_R := 9.0  # 弾の当たりの円の半径
 const BULLET_LIFE := 600  # 弾が消えるまでの tick(壁・床・画面の枠に当たっても消える)
+
+# --- ボス(§9.9 に無い。Phase 3 の担当の案。依頼者が後で変えられるよう、ボスの決まりはここと部屋の json に寄せる)
+# 直接殴っても飛ばず、飛んできた敵が当たると 1 減る(D-8)。爆風だけでは減らない。部屋の waves から雑魚が出続ける(FR-21)。
+# 動き: 自分へ歩く → 構え(予兆)→ 攻撃 → 休み、をくり返す。攻撃は pattern の順。
+#   stomp(地響き): しゃがんで構え、跳んで着地。同じ床に立っている自分が横 stomp_range 以内なら痛い(跳ぶか避けるでかわす)。
+#                  同じ床の雑魚は浮く(浮いた雑魚を溜め打ちで飛ばしてボスへ当てる)。
+#   rush(突進): 構えてから自分の方へ突進(体が痛い)。壁・雑魚で止まる。
+const BOSS := {
+	"boss_1": {
+		"r": 64.0,  # 当たりの円の半径
+		"hp": 8,
+		"walk": 50.0,  # 近づく速さ
+		"walk_ticks": 150,  # 攻撃と攻撃の間に歩く長さ
+		"pattern": ["stomp", "rush"],
+		"stomp_windup": 72,  # 地響きの構え(予兆。TELEGRAPH_MIN_TICKS 以上)
+		"stomp_jump": 900.0,  # 跳ぶ速さ(落ちるのは G_PLAYER)
+		"stomp_range": 400.0,
+		"stomp_lift": 420.0,  # 揺れで雑魚を浮かせる上向きの速さ
+		"rush_windup": 60,
+		"rush_speed": 560.0,
+		"rush_ticks": 100,
+		"rest": 90,
+		"angry_rest": 50,  # 体力が半分以下の時の休み
+		"spawn_gap": 210,  # 雑魚を湧かせる間(tick)
+		"min_minions": 3,  # 生きている雑魚がこれより少ないと湧かせる
+		"spawn_grace": 60,  # 湧いた雑魚が動き出すまで
+		"spawn_clear": 140.0,  # 自分の体の真ん中からこれより近い所には湧かせない(次の tick にまた見る)
+	},
+}
 
 # --- 自分の動き(§9.9 に無い。FR-1〜FR-3)
 const PLAYER_W := 40.0  # 当たりの箱(足元が箱の下の真ん中)
@@ -118,14 +148,19 @@ const DOOR_W := 64.0
 const DOOR_H := 112.0
 
 # --- 画面の演出(§9.9 に無い。共通 §4。ui だけが使う。時間は ms)
-const SHAKE_LEVELS := {"0": 0.0, "half": 0.5, "full": 1.0}  # 設定の画面は Phase 3。今は起動引数 --shake=0|half|full
+const SHAKE_LEVELS := {"0": 0.0, "half": 0.5, "full": 1.0}  # 設定の画面の「なし・半分・普通」(FR-25)
+const SHAKE_STOMP := 12.0  # ボスの地響き
+const SHAKE_BOSS_HIT := 8.0  # 飛んだ敵がボスに当たった
+const SPAWN_RING := 60.0  # 雑魚が湧いた所に出す輪の半径(px)
+const RESULT_DELAY_MS := 700  # 扉に入ってから結果の画面を出すまで
+const ERROR_MS := 2500  # 部屋を読めない理由を出してから区域選択へ戻るまで(INV-8)
+const SMOKE_MENU_FRAMES := 3  # --smoke で画面が出てから押すまでのフレーム
 const SHAKE_HIT := 6.0  # 溜め打ちの揺れ(px)
 const SHAKE_COLLIDE := 4.0  # 敵同士が当たった時
 const SHAKE_CHAIN_END := 14.0  # 連鎖が終わった時(D-12: 大盛りはここ 1 か所)
 const SHAKE_EXPLODE := 10.0  # 爆発
 const SHAKE_HURT := 8.0  # 自分が当たった
 const BOOM_MS := 320  # 爆発の輪が広がって消えるまで
-const RESULT_MS := 2200  # 部屋を抜けた時の評価を出してから次の部屋へ(結果の画面は Phase 3)
 const FAIL_MS := 1400  # 失敗を出してから同じ部屋の最初へ
 const HURT_BLINK_TICKS := 6  # 無敵の間の点滅の周期(半分ずつ薄くする)
 const SHAKE_MS := 220
@@ -135,9 +170,8 @@ const BUMP_MS := 220  # 連鎖数の字が跳ねる長さ(FR-11)
 const BUMP_SCALE := 0.5
 const POPUP_MS := 1400  # 連鎖の合計の大きな表示(FR-12)
 const RESTART_HOLD_MS := 500  # やり直しの長押し(FR-27)
-const NEXT_ROOM_MS := 900  # 扉に入ってから次の部屋へ
 const SFX_VOLUME_DB := -6.0
 const SFX_VOICES := 8
 const CHAIN_PITCH_MAX := 12  # 連鎖の音程を上げる上限(半音)
 
-const SMOKE_TIMEOUT_SECONDS := 60.0  # --smoke の打ち切り
+const SMOKE_TIMEOUT_SECONDS := 100.0  # --smoke の打ち切り
