@@ -4,7 +4,7 @@
 extends Node
 
 const B := preload("res://core/balance.gd")
-const NAMES: Array = ["tap", "smash", "chain", "bounce", "pop", "chain_end", "door"]
+const NAMES: Array = ["tap", "smash", "chain", "bounce", "pop", "chain_end", "door", "block", "boom", "hurt", "shot", "warn", "fail"]
 
 var dir := "res://assets/sfx/"
 var played := 0  # 再生を始めた回数(テストが読む)

@@ -24,7 +24,7 @@ const STOP_SPEED := 220.0  # 面に当たった時にこれより遅ければ倒
 const TRANSFER := 0.85
 const NORMAL_MIX := 0.4
 const AFTER_HIT := 0.5
-const HEAVY_MIN_SPEED := 1100.0  # Phase 2(重い敵)で使う
+const HEAVY_MIN_SPEED := 1100.0  # 重い敵が飛ぶ下限。殴りの速さか、当てた飛び物の速さ(渡す割合を掛ける前)と比べる
 const SUBSTEP_PX := 12.0
 # 立っている敵が当てられて飛ぶ時の、上向きの最小の角度(度。§9.9 に無い)。「前」の殴りと同じ理由(床で反射の上限を使い切る)
 const LAUNCH_MIN_LIFT_DEG := 12.0
@@ -36,12 +36,55 @@ const HITSTOP_PER_STAGE := 1  # 連鎖 1 段ごとに足す(2 段目から)
 const HITSTOP_MAX := 14
 
 # --- 敵(§9.9)
-const TELEGRAPH_MIN_TICKS := 48  # Phase 2(敵の攻撃)で使う
+const TELEGRAPH_MIN_TICKS := 48  # 敵の攻撃の予兆の最短(FR-17)。下の *_WINDUP は全部これ以上(テストが見る)
 const PLAYER_HP := 5
 const BASE_SCORE := {"light": 100, "heavy": 300, "shield": 200, "bomb": 150, "floater": 120, "shooter": 200}
-# 当たりの円の半径(INV-5。§9.9 に無い)。Phase 1 で作った種類だけを置く。部屋の検査はここに無い種類を落とす
-const ENEMY_RADIUS := {"light": 26.0}
+# 当たりの円の半径(INV-5。§9.9 に無い)。部屋の検査はここに無い種類を落とす
+const ENEMY_RADIUS := {"light": 26.0, "heavy": 36.0, "shield": 28.0, "bomb": 24.0, "floater": 24.0, "shooter": 26.0}
 const MAX_ENEMIES := 20
+
+# --- 被弾(§9.9 に無い。FR-17・FR-18)
+const HURT_INVULN := 90  # 当たった後の短い無敵(tick)
+const GRADE_B_MAX_HURT := 2  # §9.8「B: 被弾 ≤ 2」
+
+# --- 敵の動き(§9.9 に無い。§9.6 の「動き」の列)。速さは px/秒、時間は tick
+const SAME_LEVEL_DY := 72.0  # 自分の体の真ん中と敵の中心の高さの差がこれ以下なら「同じ高さ」(殴る・突進の構えに入る)
+# 軽い: 近づいて殴る
+const LIGHT_WALK := 90.0
+const LIGHT_REACH := 70.0  # 自分の足元との横の距離がこれ以下で構える
+const LIGHT_WINDUP := 54  # 予兆(構え)
+const LIGHT_ACTIVE := 8  # 殴りの当たりが出ている長さ
+const LIGHT_REST := 72  # 殴った後の休み
+const LIGHT_PUNCH := [36.0, 34.0]  # 殴りの当たりの円: 敵の中心から前へ・半径
+# 重い: ゆっくり近づき、突進(突進の間は体が痛い)
+const HEAVY_WALK := 45.0
+const HEAVY_RANGE := 380.0  # 横の距離がこれ以下で同じ高さなら構える
+const HEAVY_WINDUP := 66
+const HEAVY_DASH := 520.0
+const HEAVY_DASH_TICKS := 60  # 突進の長さの上限(壁・床の切れ目・ほかの敵で止まる)
+const HEAVY_REST := 96
+# 盾: 盾(前)を自分に向ける。自分が後ろへ回ってから向き直るまでの tick(すぐ向き直ると後ろから殴れない)
+const SHIELD_TURN_TICKS := 40
+# 爆発する敵: うろつく。自分が近づくと点滅して(予兆)爆発する。飛んで何かに当たると爆発する(FR-15)
+const BOMB_WALK := 60.0
+const BOMB_TURN_TICKS := [60, 180]  # うろつく向きを選び直すまでの tick(この間で乱数)
+const BOMB_TRIGGER := 120.0  # 自分の体の真ん中との距離がこれ以下で点滅を始める
+const BOMB_WINDUP := 84  # 点滅(予兆)の長さ
+const EXPLODE_RADIUS := 150.0  # 爆発の半径(敵の円が少しでも入れば飛ぶ)
+const EXPLODE_SPEED := 1200.0  # 爆発で外向きに飛ばす速さ(HEAVY_MIN_SPEED 以上なので重い敵も飛ぶ)
+# 浮遊: 宙に浮いて漂う(重力無し。飛ばされると重力が効く)。攻撃しない
+const FLOATER_DRIFT := [60.0, 12.0]  # 漂う幅(横・縦の振れ px)。中心は置いた所か、浮いて止まった所
+const FLOATER_PERIOD := 360  # 横に 1 往復する tick(縦はその倍の速さ)
+const FLOATER_DRAG := 0.95  # 弱打で浮いた時、1 tick ごとに残る速さの割合(重力の代わりに減って止まる)
+const FLOATER_SETTLE := 40.0  # 浮いてこれより遅くなったら、その場で漂い直す
+# 撃つ: 離れて弾を撃つ。弾は殴ると消える(打ち返しは無い)
+const SHOOTER_KEEP := 300.0  # 横の距離がこれより近いと離れる方へ歩く(歩けなければ撃つ)
+const SHOOTER_WALK := 70.0
+const SHOOTER_WINDUP := 60  # 構え(予兆)。終わった時の自分の体の真ん中へ撃つ
+const SHOOTER_REST := 150
+const BULLET_SPEED := 360.0
+const BULLET_R := 9.0  # 弾の当たりの円の半径
+const BULLET_LIFE := 600  # 弾が消えるまでの tick(壁・床・画面の枠に当たっても消える)
 
 # --- 自分の動き(§9.9 に無い。FR-1〜FR-3)
 const PLAYER_W := 40.0  # 当たりの箱(足元が箱の下の真ん中)
@@ -79,6 +122,12 @@ const SHAKE_LEVELS := {"0": 0.0, "half": 0.5, "full": 1.0}  # 設定の画面は
 const SHAKE_HIT := 6.0  # 溜め打ちの揺れ(px)
 const SHAKE_COLLIDE := 4.0  # 敵同士が当たった時
 const SHAKE_CHAIN_END := 14.0  # 連鎖が終わった時(D-12: 大盛りはここ 1 か所)
+const SHAKE_EXPLODE := 10.0  # 爆発
+const SHAKE_HURT := 8.0  # 自分が当たった
+const BOOM_MS := 320  # 爆発の輪が広がって消えるまで
+const RESULT_MS := 2200  # 部屋を抜けた時の評価を出してから次の部屋へ(結果の画面は Phase 3)
+const FAIL_MS := 1400  # 失敗を出してから同じ部屋の最初へ
+const HURT_BLINK_TICKS := 6  # 無敵の間の点滅の周期(半分ずつ薄くする)
 const SHAKE_MS := 220
 const FLASH_MS := 70  # 白く光る長さ(1 コマ強)
 const DOWN_FADE_MS := 600  # 倒れて目を回してから消えるまで

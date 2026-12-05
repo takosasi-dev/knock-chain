@@ -1,6 +1,6 @@
-# Phase 1 の画面: 部屋 1-1〜1-3 を順に遊ぶ。経った時間ぶん world.step() を回し(1 フレームの上限は balance)、snapshot を描き、events を演出と音に渡す。
-# 当たり・位置・連鎖は core だけが決める(INV-2)。扉に入ると次の部屋、やり直しの長押しで今の部屋の最初から。起動引数 --shake=0|half|full・--no-flash。
-# --smoke: 1-1〜1-3 を記録(data/replays)のとおり自動で遊び、期待した events が出たら SMOKE_OK と終了コード 0。
+# Phase 2 の画面: 部屋を順に遊ぶ。経った時間ぶん world.step() を回し(1 フレームの上限は balance)、snapshot を描き、events を演出と音に渡す。
+# 当たり・位置・連鎖は core だけが決める(INV-2)。扉で評価を出して次の部屋、失敗・長押しで今の部屋の最初から。起動引数 --room=1-5・--shake=0|half|full・--no-flash。
+# --smoke: 全部屋を記録(data/replays)のとおり自動で遊び(失敗したら記録の続きでやり直す)、期待した events が出たら SMOKE_OK と終了コード 0。
 extends Node2D
 
 const B := preload("res://core/balance.gd")
@@ -47,7 +47,9 @@ var _player_anim := ""
 var smoke := false
 var _smoke_inputs: Array = []
 var _smoke_pos := 0
-var _smoke_seen := {"launch": 0, "collide": 0, "down": 0, "door_open": 0, "room_clear": 0}
+var _smoke_seen := {"launch": 0, "collide": 0, "down": 0, "door_open": 0, "room_clear": 0, "telegraph": 0, "player_hurt": 0,
+	"block": 0, "explode": 0, "shot": 0, "bullet_break": 0, "room_fail": 0}
+var _smoke_grades: Array = []
 var _smoke_best_chain := 0
 var _draws := 0  # 部屋と字を描いた回数(--smoke で描く所まで通ったかを見る)
 
@@ -69,6 +71,14 @@ static func register_inputs() -> void:
 			axis.axis = b[2]
 			axis.axis_value = b[3]
 			InputMap.action_add_event(action, axis)
+
+
+## --room=1-5: その部屋から始める(区域選択は Phase 3。確認の手順のため)。無い部屋・指定なしは最初の部屋。
+static func first_room_of(args: Array, ids: Array) -> int:
+	for a: String in args:
+		if a.begins_with("--room=") and a.trim_prefix("--room=") in ids:
+			return ids.find(a.trim_prefix("--room="))
+	return 0
 
 
 func _ready() -> void:
@@ -96,12 +106,13 @@ func _ready() -> void:
 			if "hit" in marks[i]:
 				hit_mark_frame = i
 	room_ids = RoomStore.list_ids()
-	_start_room(0)
+	_start_room(first_room_of(args, room_ids))
 	if smoke:
 		get_tree().create_timer(B.SMOKE_TIMEOUT_SECONDS).timeout.connect(_smoke_end.bind(false))
 
 
-func _start_room(index: int) -> void:
+## retry が真なら同じ部屋のやり直し(--smoke では記録の続きを流す)。
+func _start_room(index: int, retry: bool = false) -> void:
 	room_index = index
 	_clear_at = -1
 	fx = _fresh_fx()
@@ -115,7 +126,7 @@ func _start_room(index: int) -> void:
 	room_error = ""
 	var rec := Replay.load_replay(room_ids[index]) if smoke else {}
 	world = World.new(loaded["room"], int(rec.get("seed", 1)))
-	if smoke:
+	if smoke and not retry:
 		_smoke_inputs = Replay.expand(rec.get("inputs", []))
 		_smoke_pos = 0
 	snap = world.snapshot()
@@ -155,16 +166,19 @@ func _process(delta: float) -> void:
 			world.step(_read_input())
 			for e: Dictionary in world.events():
 				_on_event(e, now)
-			if world.state() != "playing":
-				_clear_at = now + B.NEXT_ROOM_MS
+			if world.state() != "playing":  # 評価か失敗を出してから次へ(--smoke は待たない)
+				_clear_at = now + (B.NEXT_ROOM_MS if smoke else (B.FAIL_MS if world.state() == "failed" else B.RESULT_MS))
 				break
 		snap = world.snapshot()
 		fx.on_chain_count(int(snap["chain"]["count"]), now)
 	if _clear_at >= 0 and now >= _clear_at:
-		if smoke and room_index == room_ids.size() - 1:
+		if world != null and world.state() == "failed":  # 体力 0・詰め部屋の失敗: 同じ部屋の最初から(FR-18・FR-20)
+			_start_room(room_index, true)
+		elif smoke and room_index == room_ids.size() - 1:
 			_smoke_end(true)
 			return
-		_start_room((room_index + 1) % room_ids.size())
+		else:
+			_start_room((room_index + 1) % room_ids.size())
 	# やり直し(FR-27): 長押しで今の部屋の最初から
 	if not smoke and Input.is_action_pressed("restart"):
 		_restart_ms += delta * 1000.0
@@ -198,6 +212,22 @@ func _on_event(e: Dictionary, now: int) -> void:
 			sfx.play("chain_end")
 		"door_open":
 			sfx.play("door")
+		"block":
+			sfx.play("block")
+		"explode":
+			sfx.play("boom")
+		"player_hurt":
+			sfx.play("hurt")
+		"shot":
+			sfx.play("shot")
+		"bullet_break":
+			sfx.play("tap")
+		"telegraph":
+			sfx.play("warn")
+		"room_fail":
+			sfx.play("fail")
+		"room_clear":
+			_smoke_grades.append(e["grade"])
 
 
 func _update_actor() -> void:
@@ -219,7 +249,8 @@ func _update_actor() -> void:
 			actor.show_anim("run", face, 1, true)
 		_:
 			actor.show_anim(anim, face)
-	actor.modulate.a = 0.6 if int(p["invuln"]) > 0 else 1.0
+	var inv: int = p["invuln"]  # 無敵の間は点滅(薄い・普通をくり返す)
+	actor.modulate.a = 0.35 if inv > 0 and (inv / B.HURT_BLINK_TICKS) % 2 == 1 else (0.7 if inv > 0 else 1.0)
 	_player_anim = anim
 
 
@@ -237,6 +268,13 @@ func _draw_view() -> void:
 	var lit := fx.flash_ids(now)
 	for e: Dictionary in snap["enemies"]:
 		_draw_enemy(e, now, int(e["id"]) in lit)
+	for bl: Dictionary in snap["bullets"]:
+		var bp := Vector2(bl["pos"][0], bl["pos"][1])
+		view.draw_circle(bp, B.BULLET_R + 2.0, Kit.C_LINE)
+		view.draw_circle(bp, B.BULLET_R, Kit.C_BULLET)
+	for ring: Dictionary in fx.boom_rings(now):  # 爆発の輪(半径は core の EXPLODE_RADIUS。広がって消える)
+		var rt: float = ring["t"]
+		view.draw_arc(ring["pos"], float(ring["radius"]) * (0.4 + 0.6 * rt), 0.0, TAU, 48, Color(Kit.C_BOOM, 1.0 - rt), 10.0 * (1.0 - rt) + 2.0)
 	var p: Dictionary = snap["player"]
 	if int(p["charge_level"]) >= 0:  # 溜めている間、向きの印を前に出す(FR-4)
 		var lv: int = p["charge_level"]
@@ -249,20 +287,43 @@ func _draw_view() -> void:
 		view.draw_colored_polygon(PackedVector2Array([tip + d * 16.0, tip + side, tip - side]), col)
 
 
-## 形だけの敵(Phase 5 で Blender の絵にする)。倒れたら目を回して縮み、消える。
+## 形だけの敵(Phase 5 で Blender の絵にする)。種類ごとに色と飾り。予兆の間は「!」と輪(爆発する敵は点滅)。
+## 倒れたら目を回して縮み、消える。
 func _draw_enemy(e: Dictionary, now: int, lit: bool) -> void:
 	var c := Vector2(e["pos"][0], e["pos"][1])
 	var r: float = e["r"]
 	var a := 1.0
+	var kind: String = e["kind"]
+	var f: int = e["facing"]
 	if e["state"] == "down":
 		var t := fx.down_t(int(e["id"]), now)
 		if t < 0.0 or t >= 1.0:
 			return
 		a = 1.0 - t
 		r *= 1.0 - 0.4 * t
-	view.draw_circle(c, r + 3.0, Color(Kit.C_LINE, a))
-	view.draw_circle(c, r, Color(Kit.C_LIGHT, a))
-	var f: int = e["facing"]
+	var line := Color(Kit.C_LINE, a)
+	var body := Color(Kit.C_ENEMY[kind], a)
+	var windup: bool = e["act"] == "windup" and e["state"] == "stand"
+	if kind == "bomb" and windup and (int(e["act_left"]) / 6) % 2 == 0:  # 点滅(予兆)
+		body = Color(Kit.C_WARN, a)
+	match kind:  # 体の後ろの飾り
+		"heavy":
+			for k: int in [-1, 1]:
+				var base := c + Vector2(k * r * 0.5, -r * 0.8)
+				view.draw_colored_polygon(PackedVector2Array([base + Vector2(-8, 4), base + Vector2(8, 4), base + Vector2(k * 6, -18)]), Color(Kit.C_HORN, a))
+		"floater":
+			for k: int in [-1, 1]:
+				view.draw_circle(c + Vector2(k * r * 1.05, -r * 0.3 + sin(now * 0.02) * 4.0), r * 0.42, Color(Kit.C_EYE_WHITE, a * 0.8))
+		"shooter":
+			view.draw_rect(Rect2(c + Vector2(f * r * 0.6 - (0.0 if f > 0 else r * 0.9), -6), Vector2(r * 0.9, 12)), line)
+		"bomb":
+			view.draw_line(c + Vector2(0, -r), c + Vector2(6, -r - 12), line, 3.0)
+			view.draw_circle(c + Vector2(6, -r - 14), 4.0, Color(Kit.C_FUSE, a))
+	view.draw_circle(c, r + 3.0, line)
+	view.draw_circle(c, r, body)
+	if kind == "shield":  # 盾(前)
+		view.draw_rect(Rect2(c + Vector2(f * (r - 2.0) - (0.0 if f > 0 else 12.0), -r * 1.0), Vector2(12, r * 2.0)), Color(Kit.C_SHIELD_PLATE, a))
+		view.draw_rect(Rect2(c + Vector2(f * (r - 2.0) - (0.0 if f > 0 else 12.0), -r * 1.0), Vector2(12, r * 2.0)), line, false, 3.0)
 	for k: int in [-1, 1]:
 		var eye := c + Vector2(f * r * 0.35 + k * r * 0.28, -r * 0.2)
 		if e["state"] == "down":
@@ -275,6 +336,17 @@ func _draw_enemy(e: Dictionary, now: int, lit: bool) -> void:
 			view.draw_circle(eye + Vector2(f * 2.5, 0), r * 0.09, Kit.C_LINE)
 	if lit:  # 白く光る 1 コマ(光を切ったら fx が空を返す。INV-7)
 		view.draw_circle(c, r + 3.0, Color(1, 1, 1, 0.9))
+	if windup:  # 予兆(FR-17): 頭の上の「!」と、縮んでいく輪
+		var k := float(e["act_left"]) / 60.0
+		view.draw_arc(c, r + 8.0 + 18.0 * clampf(k, 0.0, 1.0), 0.0, TAU, 32, Kit.C_WARN, 3.0)
+		view.draw_string_outline(ThemeDB.fallback_font, c + Vector2(-8, -r - 14), S.TELEGRAPH, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, 6, Kit.C_LINE)
+		view.draw_string(ThemeDB.fallback_font, c + Vector2(-8, -r - 14), S.TELEGRAPH, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Kit.C_WARN)
+	elif e["act"] == "attack" and e["state"] == "stand":  # 攻撃の当たりが出ている間
+		if kind == "light":
+			var fist := c + Vector2(f * float(B.LIGHT_PUNCH[0]), 0)
+			view.draw_circle(fist, float(B.LIGHT_PUNCH[1]) * 0.5, Kit.C_WARN)
+		else:
+			view.draw_arc(c, r + 6.0, 0.0, TAU, 32, Kit.C_WARN, 4.0)
 
 
 func _draw_top() -> void:
@@ -286,6 +358,23 @@ func _draw_top() -> void:
 	if world == null:
 		return
 	top.draw_string(font, Vector2(48, 44), S.HUD_ROOM % world.room["id"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Kit.C_TEXT)
+	var hp: int = snap["player"]["hp"]
+	for i in B.PLAYER_HP:  # 体力の丸
+		top.draw_circle(Vector2(60 + i * 26, 66), 9.0, Kit.C_HP if i < hp else Kit.C_HP_EMPTY)
+	if snap["hits_left"] != null:  # 詰め部屋の残り回数(FR-20)
+		top.draw_string(font, Vector2(0, 44), S.HUD_PUZZLE, HORIZONTAL_ALIGNMENT_RIGHT, B.SCREEN_W - 48, 24, Kit.C_TEXT)
+		top.draw_string(font, Vector2(0, 76), S.HUD_HITS % int(snap["hits_left"]), HORIZONTAL_ALIGNMENT_RIGHT, B.SCREEN_W - 48, 28, Kit.C_DOOR_OPEN)
+	if not fx.result.is_empty():  # 部屋を抜けた時の評価(FR-22。結果の画面は Phase 3)
+		var g: String = fx.result["grade"]
+		top.draw_string_outline(font, Vector2(0, 330), S.RESULT % g, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 80, 12, Kit.C_LINE)
+		top.draw_string(font, Vector2(0, 330), S.RESULT % g, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 80, Kit.C_GRADE[g])
+		var detail := S.RESULT_DETAIL % [int(fx.result["max_chain"]), int(fx.result["hurt"]), float(fx.result["ticks"]) / B.TICK_HZ]
+		top.draw_string_outline(font, Vector2(0, 390), detail, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 30, 8, Kit.C_LINE)
+		top.draw_string(font, Vector2(0, 390), detail, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 30, Kit.C_TEXT)
+	if not fx.fail.is_empty():
+		var msg: String = S.FAIL[fx.fail["reason"]]
+		top.draw_string_outline(font, Vector2(0, 340), msg, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 56, 10, Kit.C_LINE)
+		top.draw_string(font, Vector2(0, 340), msg, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 56, Kit.C_HP)
 	var count: int = snap["chain"]["count"]
 	if snap["chain"]["active"] and count > 0:
 		var size := int(32 * fx.bump(now))
@@ -307,9 +396,14 @@ func _draw_top() -> void:
 
 func _smoke_end(finished: bool) -> void:
 	var cleared: int = _smoke_seen["room_clear"]
-	print("SMOKE rooms=%d cleared=%d launch=%d collide=%d down=%d door_open=%d best_chain=%d sfx=%d draws=%d" % [room_ids.size(), cleared,
-		_smoke_seen["launch"], _smoke_seen["collide"], _smoke_seen["down"], _smoke_seen["door_open"], _smoke_best_chain, sfx.played, _draws])
-	var ok: bool = finished and cleared == room_ids.size() and cleared >= 3 and _smoke_best_chain >= 3 and _smoke_seen["collide"] > 0
+	var counts := " ".join(_smoke_seen.keys().map(func(k: String) -> String: return "%s=%d" % [k, _smoke_seen[k]]))
+	print("SMOKE rooms=%d %s best_chain=%d grades=%s sfx=%d draws=%d" % [room_ids.size(), counts, _smoke_best_chain,
+		"".join(_smoke_grades), sfx.played, _draws])
+	# 全部屋を抜け、Phase 2 で足した物(予兆・被弾・跳ね返し・爆発・弾・失敗とやり直し・評価)が 1 回以上出たこと
+	var ok: bool = finished and cleared == room_ids.size() and cleared >= 8 and _smoke_best_chain >= 3 and _smoke_seen["collide"] > 0
+	for k: String in ["telegraph", "player_hurt", "block", "explode", "shot", "room_fail"]:
+		ok = ok and _smoke_seen[k] > 0
+	ok = ok and _smoke_grades.size() == cleared and _smoke_grades.all(func(g: String) -> bool: return g in ["S", "A", "B", "C"])
 	if ok:
 		print("SMOKE_OK")
 	get_tree().quit(0 if ok else 1)

@@ -1,4 +1,4 @@
-# 1 部屋の全状態と step()(§9.2): 自分・敵・飛んでいる物・連鎖・ヒットストップ・扉。core は ui を知らない(RefCounted だけ)。
+# 1 部屋の全状態と step()(§9.2): 自分・敵・飛んでいる物・連鎖・ヒットストップ・被弾・弾・爆発・詰め部屋・扉と評価。core は ui を知らない。
 # 敵を飛ばす入口は launch() 1 つ(自分の溜め打ちもテストもここを通す)。軌道と当たりは flight.gd、連鎖は chain.gd。
 # 同じ部屋・同じ種・同じ入力の列なら snapshot は毎回同じ(INV-1)。押した・離したは前の tick と比べて core が決める。
 extends RefCounted
@@ -9,11 +9,14 @@ const Flight := preload("res://core/flight.gd")
 const Chain := preload("res://core/chain.gd")
 const Player := preload("res://core/player.gd")
 const RoomStore := preload("res://core/room_store.gd")
+const EnemyKinds := preload("res://core/enemy_kinds.gd")
+const Grade := preload("res://core/grade.gd")
 
 const BUTTONS := ["jump", "hit", "dodge"]
 
 var room: Dictionary
-var rng: Rng  # Phase 1 では使わない(敵の動きの乱れは Phase 2)。種は INV-1 の口として持つ
+var rng: Rng  # 敵の動きの乱れ(爆発する敵のうろつき)だけが使う
+var passive := false  # 敵が歩かず攻撃しない部屋(room の passive か、詰め部屋 = D-10)
 var tick := 0
 var hitstop_left := 0
 var player: Player
@@ -21,12 +24,16 @@ var enemies: Array = []  # Flight.Body、id の小さい順
 var solids: Array = []  # 部屋の壁と床 + 画面の枠の外の見えない壁
 var chain := Chain.new()
 var max_chain := 0
-var hurt_count := 0  # Phase 2(被弾)で使う
+var hurt_count := 0  # 被弾の回数(評価 §9.8)
+var hits_left := -1  # 詰め部屋の残りの殴れる回数(FR-20)。詰め部屋でなければ -1
 var door_open := false
 var _state := "playing"
 var _events: Array = []
 var _prev := {"jump": false, "hit": false, "dodge": false}
 var _latched := {}  # ヒットストップの間に押した・離した(明けた tick に効かせる。§10)
+var bullets: Array = []  # 撃つ敵の弾 {id, pos: Vector2, vel: Vector2, t}
+var _bullet_seq := 0
+var _pending_booms: Array = []  # 爆発で飛ばされた爆発する敵の id。次の tick に爆発する(§10: 1 tick に 1 段ずつ広げる)
 var _aim_now := 0  # 溜めている間の向きの印(FR-4)のため、今の方向入力を覚える
 var _move_now := 0
 
@@ -34,6 +41,9 @@ var _move_now := 0
 func _init(room_doc: Dictionary, seed_value: int) -> void:
 	room = room_doc
 	rng = Rng.new(seed_value)
+	passive = bool(room.get("passive", false)) or room["kind"] == "puzzle"
+	if room["kind"] == "puzzle":
+		hits_left = int(room["hits_limit"])
 	solids = RoomStore.solids_of(room) + RoomStore.border_solids()
 	player = Player.new(Vector2(room["player_start"][0], room["player_start"][1]))
 	var i := 0
@@ -44,6 +54,7 @@ func _init(room_doc: Dictionary, seed_value: int) -> void:
 		b.pos = Vector2(en["pos"][0], en["pos"][1])
 		b.r = B.ENEMY_RADIUS[b.kind]
 		b.facing = int(en.get("facing", -1))
+		b.home = b.pos
 		enemies.append(b)
 		i += 1
 
@@ -80,21 +91,115 @@ func step(input: Dictionary) -> void:
 	_latched.clear()
 
 	var shot := player.step(input, edges, solids)
-	if not shot.is_empty():
+	if not shot.is_empty() and hits_left != 0:  # 詰め部屋で回数を使い切ったら、殴っても何も起きない
+		if hits_left > 0:
+			hits_left -= 1
 		_strike(shot["level"], shot["aim"])
+	var pend := _pending_booms
+	_pending_booms = []
+	for id: int in pend:
+		if enemies[id].state != "down":
+			_explode(enemies[id], false)
 	_apply(Flight.step(enemies, solids))
-	for b: Flight.Body in enemies:
-		if b.state == "stand":
-			b.facing = 1 if player.pos.x > b.pos.x else -1
-	if chain.active and not enemies.any(func(b: Flight.Body) -> bool: return b.state == "fly"):
+	_think()
+	_move_bullets()
+	if _state != "playing":
+		return
+	if chain.active and _pending_booms.is_empty() and not enemies.any(func(b: Flight.Body) -> bool: return b.state == "fly"):
 		var done := chain.finish()
 		_events.append({"type": "chain_end", "count": done["count"], "score": done["score"]})
 	if not door_open and enemies.all(func(b: Flight.Body) -> bool: return b.state == "down"):
 		door_open = true
 		_events.append({"type": "door_open"})
+	# 詰め部屋(FR-20): 殴れる回数を使い切り、動いている物が全部止まった時に敵が残っていたら失敗
+	if hits_left == 0 and not door_open and hitstop_left == 0 and _pending_booms.is_empty() \
+			and not enemies.any(func(b: Flight.Body) -> bool: return b.state == "fly" or b.state == "float"):
+		_state = "failed"
+		_events.append({"type": "room_fail", "reason": "hits"})
+		return
 	if door_open and player.box().intersects(door_rect()):
 		_state = "cleared"
-		_events.append({"type": "room_clear"})  # 評価(grade)は Phase 2
+		_events.append({"type": "room_clear", "grade": Grade.of(room, max_chain, hurt_count), "max_chain": max_chain,
+			"hurt": hurt_count, "ticks": tick})
+
+
+## 立っている敵の動き(enemy_kinds.gd)。痛い円が自分の箱に重なったら被弾。
+func _think() -> void:
+	var ctx := {"player_pos": player.pos, "solids": solids, "bodies": enemies, "rng": rng, "passive": passive}
+	var out: Array = []
+	for b: Flight.Body in enemies:
+		EnemyKinds.think(b, ctx, out)
+	for a: Dictionary in out:
+		match a["type"]:
+			"telegraph":
+				_events.append(a)
+			"strike":
+				if Flight.circle_box(a["pos"], a["r"], player.box()):
+					hurt()
+			"fuse":  # 爆発する敵が自分のそばで爆発した(自分が痛い)
+				_explode(enemies[a["id"]], true)
+			"shoot":
+				_bullet_seq += 1
+				bullets.append({"id": _bullet_seq, "pos": a["pos"], "vel": a["vel"], "t": 0})
+				_events.append({"type": "shot", "id": _bullet_seq, "by": a["id"]})
+
+
+## 弾(撃つ敵): まっすぐ進む。壁・床・画面の枠に当たるか古くなったら消える。自分に当たったら被弾して消える(無敵の間は抜ける)。
+func _move_bullets() -> void:
+	var keep: Array = []
+	for bl: Dictionary in bullets:
+		bl["pos"] += bl["vel"] * B.DT
+		bl["t"] += 1
+		if bl["t"] > B.BULLET_LIFE or Flight.circle_hits(bl["pos"], B.BULLET_R, solids):
+			continue
+		if Flight.circle_box(bl["pos"], B.BULLET_R, player.box()) and hurt():
+			continue
+		keep.append(bl)
+	bullets = keep
+
+
+## 爆発(FR-15): 半径に入った敵を外向きに飛ばす。連鎖の途中なら数える(同じ敵は 1 回だけ。INV-3)。
+## 巻き込んだ爆発する敵は次の tick に爆発する。自分が痛いのは、爆発する敵が自分で爆発した時だけ(D-7: 飛ばした敵の爆発は痛くない)。
+func _explode(b: Flight.Body, hurts_player: bool) -> void:
+	_events.append({"type": "explode", "id": b.id, "pos": _xy(b.pos), "radius": B.EXPLODE_RADIUS})
+	if b.state != "down":
+		b.state = "down"
+		b.vel = Vector2.ZERO
+		chain.on_down(b.id, b.kind)
+		_events.append({"type": "down", "id": b.id})
+	for e: Flight.Body in enemies:
+		if e == b or e.state == "down" or e.pos.distance_to(b.pos) >= B.EXPLODE_RADIUS + e.r:
+			continue
+		var dir := (e.pos - b.pos).normalized() if e.pos != b.pos else Vector2.UP
+		if e.state == "stand":
+			dir = Flight.lift(dir)
+		if Flight.repels(e, dir, B.EXPLODE_SPEED):
+			_events.append({"type": "block", "id": e.id})
+			continue
+		if e.state != "fly":  # すでに飛んでいる敵は反射の回数を戻さない(INV-4)
+			e.bounces = 0
+		e.state = "fly"
+		e.vel = dir * B.EXPLODE_SPEED
+		if chain.active:
+			_counted(e)
+		if e.kind == "bomb" and not e.id in _pending_booms:
+			_pending_booms.append(e.id)
+	if hurts_player and Flight.circle_box(b.pos, B.EXPLODE_RADIUS, player.box()):
+		hurt()
+
+
+## 被弾(FR-17): 無敵でなければ体力を 1 減らし、短い無敵にする。0 になったら部屋は失敗(FR-18: ui が部屋の最初からやり直す)。
+func hurt() -> bool:
+	if player.invuln > 0 or _state != "playing":
+		return false
+	player.hp -= 1
+	player.invuln = B.HURT_INVULN
+	hurt_count += 1
+	_events.append({"type": "player_hurt", "hp": player.hp})
+	if player.hp <= 0:
+		_state = "failed"
+		_events.append({"type": "room_fail", "reason": "hp"})
+	return true
 
 
 func door_rect() -> Rect2:
@@ -105,6 +210,13 @@ func door_rect() -> Rect2:
 func _strike(level: int, aim: String) -> void:
 	var a: Array = B.HIT_AREA[aim]
 	var center := player.pos + Vector2(float(a[0]) * player.facing, -float(a[1]))
+	var keep: Array = []  # 弾は殴ると消える(打ち返しは無い。§9.6)
+	for bl: Dictionary in bullets:
+		if center.distance_to(bl["pos"]) < float(a[2]) + B.BULLET_R:
+			_events.append({"type": "bullet_break", "id": bl["id"]})
+		else:
+			keep.append(bl)
+	bullets = keep
 	var best: Flight.Body = null
 	var best_d := INF
 	for b: Flight.Body in enemies:
@@ -118,6 +230,10 @@ func _strike(level: int, aim: String) -> void:
 		return
 	_events.append({"type": "hit", "by": "player", "target": best.id, "level": level})
 	var dir := Player.aim_vector(aim, player.facing)
+	if Flight.repels(best, dir, float(B.LAUNCH_SPEED[level])):  # 重い敵に弱い殴り・盾の前から(§9.6)
+		_events.append({"type": "block", "id": best.id})
+		hitstop_left = maxi(hitstop_left, B.HITSTOP_WEAK)
+		return
 	if level == 0:  # 弱打は浮かせるだけ。倒さない(D-4)
 		best.state = "float"
 		best.vel = dir * float(B.LAUNCH_SPEED[0]) + Vector2(0, -B.WEAK_LIFT)
@@ -151,8 +267,12 @@ func _apply(raw: Array) -> void:
 				_events.append({"type": "bounce", "id": r["id"], "surface": r["surface"]})
 			"collide":
 				_events.append({"type": "collide", "a": r["a"], "b": r["b"]})
-				if r["launched"]:
+				if r.get("repelled", false):
+					_events.append({"type": "block", "id": r["b"]})
+				if r["launched"] and chain.active:  # 連鎖の外(自分で爆発した敵に飛ばされた等)で飛んだ物は数えない(§9.7)
 					_counted(enemies[r["b"]])
+			"explode":
+				_explode(enemies[r["id"]], false)
 			"down":
 				var b: Flight.Body = enemies[r["id"]]
 				chain.on_down(b.id, b.kind)
@@ -167,7 +287,8 @@ static func _xy(v: Vector2) -> Array:
 func snapshot() -> Dictionary:
 	var list: Array = []
 	for b: Flight.Body in enemies:
-		list.append({"id": b.id, "kind": b.kind, "pos": _xy(b.pos), "vel": _xy(b.vel), "state": b.state, "facing": b.facing, "r": b.r})
+		list.append({"id": b.id, "kind": b.kind, "pos": _xy(b.pos), "vel": _xy(b.vel), "state": b.state, "facing": b.facing, "r": b.r,
+			"act": b.act, "act_left": b.act_t})
 	return {
 		"tick": tick,
 		"hitstop_left": hitstop_left,
@@ -176,8 +297,9 @@ func snapshot() -> Dictionary:
 			"charge_level": player.charge_level(), "hp": player.hp, "invuln": player.invuln,
 			"aim": Player.aim_of(_aim_now, _move_now, player.on_ground)},
 		"enemies": list,
+		"bullets": bullets.map(func(bl: Dictionary) -> Dictionary: return {"id": bl["id"], "pos": _xy(bl["pos"])}),
 		"chain": {"active": chain.active, "count": chain.count, "score": chain.score},
-		"hits_left": null,  # 詰め部屋は Phase 2
+		"hits_left": hits_left if hits_left >= 0 else null,  # 詰め部屋だけ
 		"boss": null,  # ボスは Phase 3・4
 		"door": {"pos": room["door"], "open": door_open},
 	}

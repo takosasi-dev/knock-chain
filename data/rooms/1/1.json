@@ -3,6 +3,7 @@
   "id": "1-1",
   "kind": "battle",
   "hits_limit": null,
+  "passive": true,
   "solids": [
     { "x": 0, "y": 640, "w": 1280, "h": 80 },
     { "x": 0, "y": 0, "w": 32, "h": 640 },

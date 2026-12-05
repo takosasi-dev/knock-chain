@@ -1,4 +1,4 @@
-"""仮の効果音 7 つを合成して assets/sfx/<名前>.wav に書く。標準ライブラリだけ・乱数は種を固定(何度回しても同じバイト列)。
+"""仮の効果音 13 こを合成して assets/sfx/<名前>.wav に書く。標準ライブラリだけ・乱数は種を固定(何度回しても同じバイト列)。
 16bit PCM・モノラル・44100 Hz。Phase 5 で作り込む(仕様書 §12)。
 写し元: parry-duel の tools/gen_sfx.py(コミット df8197f)。合成の部品(tone・hiss・thump・reverb など)を写し、音はこのゲームの物にした。
     python tools/gen_sfx.py
@@ -192,10 +192,60 @@ def door():
     return lowpass(out, 4000)
 
 
+def block():
+    # 盾・重い敵に跳ね返された「カキン」: 金属っぽい高い音 2 本
+    out = silence(0.22)
+    tone(out, 0, 0.22, 1480, 1420, gain=0.7, decay=18)
+    tone(out, 0, 0.18, 2210, 2150, gain=0.4, decay=24)
+    mix(out, burst(81, 0.012, 4000, 3000, 1.5, 300), gain=0.5)
+    return lowpass(out, 8000)
+
+
+def boom():
+    # 爆発の「ドカン」: 低い胴 + 長いノイズ + 響き
+    out = silence(0.6)
+    mix(out, thump(0.45, 80, 30, 7, 3.0), gain=0.9)
+    mix(out, burst(91, 0.5, 1600, 200, 0.7, 7, mode=0), gain=0.9)
+    lowpass(out, 5000)
+    return reverb(out, 0.25, size=0.7, damp=0.5, wet=0.2)
+
+
+def hurt():
+    # 自分が当たった「ドスッ」+ 下がる音
+    out = silence(0.3)
+    mix(out, thump(0.16, 180, 90, 25, 2.4), gain=0.8)
+    tone(out, 0.02, 0.26, 440, 220, gain=0.5, decay=10, bend=0.6)
+    return lowpass(out, 4500)
+
+
+def shot():
+    # 弾を撃つ「ピュン」
+    out = silence(0.16)
+    tone(out, 0, 0.16, 1200, 500, gain=0.8, decay=18, bend=0.5)
+    return lowpass(out, 6000)
+
+
+def warn():
+    # 予兆(構え)の「キュッ」: 短く高い 2 音
+    out = silence(0.16)
+    tone(out, 0, 0.06, 1760, gain=0.6, decay=30, attack=0.003)
+    tone(out, 0.07, 0.08, 2093, gain=0.6, decay=30, attack=0.003)
+    return lowpass(out, 7000)
+
+
+def fail():
+    # 失敗の「ブー」: 低く下がる 2 音
+    out = silence(0.6)
+    tone(out, 0, 0.26, 330, gain=0.6, decay=4, attack=0.01)
+    tone(out, 0.28, 0.32, 262, 247, gain=0.6, decay=4, attack=0.01)
+    return lowpass(out, 3000)
+
+
 # (名前, 作り方, 最大振幅 dBFS)
 SOUNDS = [
     ("tap", tap, -9), ("smash", smash, -2), ("chain", chain, -4), ("bounce", bounce, -14),
     ("pop", pop, -10), ("chain_end", chain_end, -3), ("door", door, -6),
+    ("block", block, -8), ("boom", boom, -2), ("hurt", hurt, -5), ("shot", shot, -12), ("warn", warn, -12), ("fail", fail, -8),
 ]
 
 

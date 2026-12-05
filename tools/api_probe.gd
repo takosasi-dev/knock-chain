@@ -24,6 +24,7 @@ const METHODS := {
 	"ThemeDB": ["get_fallback_font"],
 	"Font": ["get_string_size"],
 	"Control": ["add_theme_font_size_override"],
+	"Script": ["get_script_constant_map"],
 }
 const PROPS := {
 	"AnimatedSprite2D": ["sprite_frames", "centered", "offset", "flip_h", "frame", "animation"],
@@ -43,7 +44,7 @@ const SIGNALS := {
 const GLOBALS := [KEY_A, KEY_D, KEY_W, KEY_S, KEY_SPACE, KEY_J, KEY_K, KEY_R, KEY_ESCAPE,
 	JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_BACK, JOY_BUTTON_START,
 	JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN,
-	JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, HORIZONTAL_ALIGNMENT_CENTER, HORIZONTAL_ALIGNMENT_LEFT]
+	JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, HORIZONTAL_ALIGNMENT_CENTER, HORIZONTAL_ALIGNMENT_LEFT, HORIZONTAL_ALIGNMENT_RIGHT]
 
 
 func _initialize() -> void:

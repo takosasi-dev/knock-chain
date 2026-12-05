@@ -1,4 +1,5 @@
-# 手応えの演出(共通 §4・D-12): world.events() を受けて、画面の揺れ(カメラのずれ)・白く光る敵・倒れた敵の消え方・連鎖数の跳ね・連鎖の合計の大きな表示を持つ。
+# 手応えの演出(共通 §4・D-12): world.events() を受けて、画面の揺れ(カメラのずれ)・白く光る敵・倒れた敵の消え方・連鎖数の跳ね・連鎖の合計の大きな表示・
+# 爆発の輪・部屋を抜けた時の評価と失敗の表示を持つ。
 # 判定はしない(INV-2)。時間は画面の時計(ms)。揺れ 0 ならずれは常に (0, 0)、光を切ったら光る敵を持たない(INV-7)。
 extends RefCounted
 
@@ -10,6 +11,9 @@ var flashes := {}  # 敵の id → 光り始めた ms
 var downs := {}  # 敵の id → 倒れた ms
 var popup := {}  # {count, score, at}。連鎖の合計(1 つの連鎖に 1 回だけ)
 var bump_at := -100000  # 連鎖数が増えた ms
+var booms: Array = []  # 爆発の輪 {pos: Vector2, radius, at}
+var result := {}  # 部屋を抜けた時の評価 {grade, max_chain, hurt, ticks, at}(結果の画面は Phase 3。今は部屋の上に出す)
+var fail := {}  # 失敗 {reason, at}
 var _shake_at := -100000
 var _shake_amp := 0.0
 var _count := 0
@@ -29,6 +33,24 @@ func on_event(e: Dictionary, now: int) -> void:
 		"chain_end":
 			popup = {"count": int(e["count"]), "score": int(e["score"]), "at": now}
 			_shake(B.SHAKE_CHAIN_END, now)
+		"block":
+			_flash(int(e["id"]), now)
+		"explode":
+			booms.append({"pos": Vector2(e["pos"][0], e["pos"][1]), "radius": float(e["radius"]), "at": now})
+			_shake(B.SHAKE_EXPLODE, now)
+		"player_hurt":
+			_shake(B.SHAKE_HURT, now)
+		"room_clear":
+			result = e.duplicate()
+			result["at"] = now
+		"room_fail":
+			fail = {"reason": e["reason"], "at": now}
+
+
+## いま描く爆発の輪 [{pos, radius, t(0〜1)}]。古い物は捨てる。
+func boom_rings(now: int) -> Array:
+	booms = booms.filter(func(b: Dictionary) -> bool: return now - int(b["at"]) < B.BOOM_MS)
+	return booms.map(func(b: Dictionary) -> Dictionary: return {"pos": b["pos"], "radius": b["radius"], "t": float(now - int(b["at"])) / B.BOOM_MS})
 
 
 ## snapshot の連鎖数を見る。増えたら字を跳ねさせる(FR-11)。

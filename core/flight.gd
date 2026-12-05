@@ -16,6 +16,52 @@ class Body:
 	var state := "stand"  # "stand" | "float" | "fly" | "down"
 	var facing := -1
 	var bounces := 0
+	# 立っている間の動き(enemy_kinds.gd が使う)。act: "" | "walk" | "windup"(予兆)| "attack" | "rest" | "hover"
+	var act := ""
+	var act_t := 0  # act の残り tick(hover は進んだ tick)
+	var home := Vector2.ZERO  # 浮遊の敵が漂う中心
+	var turn_t := 0  # 盾の敵が向き直るまでの tick
+	var wander := 0  # 爆発する敵のうろつく向き(0 はまだ決めていない)
+
+
+## 来た物を跳ね返すか(§9.6): 重い敵は速さが HEAVY_MIN_SPEED より遅いと飛ばない。盾の敵は前から来た物を跳ね返す(FR-16)。
+## dir は来た物の進む向き、speed はその速さ。前 = 盾の向きへ向かって進んでくる。
+## 上から = 下向きが 45 度以上(通す。空中からの「前斜め下」の殴りは盾を越える)。
+## 殴り(world.gd)・飛んできた敵(下の _hit_bodies)・爆発で同じ決まりを使う。
+static func repels(t: Body, dir: Vector2, speed: float) -> bool:
+	if t.kind == "heavy":
+		return speed < B.HEAVY_MIN_SPEED
+	if t.kind == "shield":
+		return dir.x * t.facing < 0.0 and dir.y < absf(dir.x) - 0.001
+	return false
+
+
+## 床に立っていた敵を飛ばす向きを、少しだけ上へ向ける(床へ向くと数 tick で反射の上限を使い切り、その場で倒れる)。
+static func lift(dir: Vector2) -> Vector2:
+	return Vector2(dir.x, minf(dir.y, -sin(deg_to_rad(B.LAUNCH_MIN_LIFT_DEG)))).normalized()
+
+
+## 飛んでいる爆発する敵が何かに当たった: その場で倒れ、爆発を world に知らせる(FR-15。広げるのは world.gd)。
+static func _boom(b: Body, out: Array) -> void:
+	b.state = "down"
+	b.vel = Vector2.ZERO
+	out.append({"type": "explode", "id": b.id})
+	out.append({"type": "down", "id": b.id})
+
+
+## 円が長方形のどれかに食い込んでいるか(接しているだけなら偽)。
+static func circle_hits(c: Vector2, r: float, rects: Array) -> bool:
+	for s: Rect2 in rects:
+		var q := Vector2(clampf(c.x, s.position.x, s.end.x), clampf(c.y, s.position.y, s.end.y))
+		if c.distance_to(q) < r - 0.5:
+			return true
+	return false
+
+
+## 円と箱が重なっているか(自分の当たりの箱と、敵の攻撃・弾・爆発の円)。
+static func circle_box(c: Vector2, r: float, box: Rect2) -> bool:
+	var q := Vector2(clampf(c.x, box.position.x, box.end.x), clampf(c.y, box.position.y, box.end.y))
+	return c.distance_squared_to(q) < r * r
 
 
 ## 円を長方形の外へ押し出す。重なっていなければ Vector2.ZERO、重なっていれば押し出した向き(面の向き)。
@@ -57,7 +103,8 @@ static func surface_name(n: Vector2) -> String:
 
 
 ## 1 tick 進める。bodies は id の小さい順。返す生の出来事:
-## {type: "bounce", id, surface} / {type: "down", id} / {type: "land", id} / {type: "collide", a, b, launched: bool}
+## {type: "bounce", id, surface} / {type: "down", id} / {type: "land", id} / {type: "collide", a, b, launched: bool, repelled: bool(あれば)}
+## {type: "explode", id}(飛んでいる爆発する敵が当たった。続けて同じ id の down が来る)
 ## launched が真の collide は、立っているか浮いている b が飛び始めた(連鎖に数える候補)。
 static func step(bodies: Array, solids: Array) -> Array:
 	var out: Array = []
@@ -66,7 +113,15 @@ static func step(bodies: Array, solids: Array) -> Array:
 		return out
 	var fastest := 0.0
 	for b: Body in movers:
-		b.vel.y += B.G_FLY * B.DT
+		if b.kind == "floater" and b.state == "float":  # 浮遊の敵は浮いても重力が無い。遅くなったらその場で漂い直す
+			b.vel *= B.FLOATER_DRAG
+			if b.vel.length() < B.FLOATER_SETTLE:
+				b.state = "stand"
+				b.vel = Vector2.ZERO
+				b.home = b.pos
+				out.append({"type": "land", "id": b.id})
+		else:
+			b.vel.y += B.G_FLY * B.DT
 		fastest = maxf(fastest, b.vel.length())
 	# 1 tick に SUBSTEP_PX より長く進む時は割って当たりを見る(§10 すり抜け)
 	var n := maxi(1, ceili(fastest * B.DT / B.SUBSTEP_PX))
@@ -91,12 +146,16 @@ static func _hit_solids(b: Body, solids: Array, out: Array) -> void:
 		if nrm.y < -0.5:  # 浮いた敵は着地すると立つ(倒れない。D-4)
 			b.state = "stand"
 			b.vel = Vector2.ZERO
+			b.home = b.pos
 			out.append({"type": "land", "id": b.id})
 		elif b.vel.dot(nrm) < 0.0:
 			b.vel = b.vel.bounce(nrm) * B.RESTITUTION
 		return
 	if b.vel.dot(nrm) >= 0.0:
 		return  # 離れていく向き。押し出すだけ
+	if b.kind == "bomb":
+		_boom(b, out)
+		return
 	b.vel = b.vel.bounce(nrm) * B.RESTITUTION
 	b.bounces += 1
 	out.append({"type": "bounce", "id": b.id, "surface": surface_name(nrm)})
@@ -127,14 +186,24 @@ static func _hit_bodies(bodies: Array, out: Array) -> void:
 		if t.state != "stand" and t.state != "float":
 			continue
 		for a: Body in flyers:
-			if not _overlap(a, t):
+			if a.state != "fly" or not _overlap(a, t):
 				continue
 			var nrm := _normal(a, t)
 			if a.vel.dot(nrm) <= 0.0:
 				continue  # 近づいていない
+			if a.kind == "bomb":  # 当てた側が爆発する敵: 爆発で飛ばす(world.gd)
+				out.append({"type": "collide", "a": a.id, "b": t.id, "launched": false})
+				_boom(a, out)
+				break
+			if repels(t, a.vel.normalized(), a.vel.length()):  # 飛ばずに A を跳ね返す。反射に数える(INV-4: 往復しても止まる)
+				a.vel = a.vel.bounce(nrm) * B.RESTITUTION
+				a.bounces += 1
+				a.pos = t.pos - nrm * (a.r + t.r)
+				out.append({"type": "collide", "a": a.id, "b": t.id, "launched": false, "repelled": true})
+				break
 			var dir := (a.vel.normalized() * (1.0 - B.NORMAL_MIX) + nrm * B.NORMAL_MIX).normalized()
-			if t.state == "stand":  # 床に立っていた敵は少しだけ上へ(床へ向くと数 tick で反射の上限を使い切り、その場で倒れる)
-				dir = Vector2(dir.x, minf(dir.y, -sin(deg_to_rad(B.LAUNCH_MIN_LIFT_DEG)))).normalized()
+			if t.state == "stand":
+				dir = lift(dir)
 			t.vel = dir * a.vel.length() * B.TRANSFER
 			t.state = "fly"
 			t.bounces = 0
@@ -156,6 +225,12 @@ static func _hit_bodies(bodies: Array, out: Array) -> void:
 			var qv := -q.vel.dot(nrm)  # q が p へ寄る速さ
 			if pv + qv <= 0.0:
 				continue
+			if p.kind == "bomb" or q.kind == "bomb":  # 爆発する敵が混じっていたら、その敵が爆発する
+				out.append({"type": "collide", "a": p.id, "b": q.id, "launched": false})
+				for x: Body in [p, q]:
+					if x.kind == "bomb":
+						_boom(x, out)
+				break
 			if pv > 0.0 and qv > 0.0:  # 互いに当たった: 両方を当てた側として速さを入れ替える。連鎖は増やさない
 				var tmp := p.vel
 				p.vel = q.vel

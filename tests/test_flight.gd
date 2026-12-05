@@ -8,14 +8,14 @@ const Flight := preload("res://core/flight.gd")
 const Chain := preload("res://core/chain.gd")
 
 
-## 床と左右の壁だけの部屋に、敵を置く。
-static func box_room(enemy_pos: Array) -> Dictionary:
+## 床と左右の壁だけの部屋に、敵を置く。passive(敵が歩かず攻撃しない)が既定。kind を渡すと全部その種類。
+static func box_room(enemy_pos: Array, kind: String = "light", passive: bool = true) -> Dictionary:
 	var list: Array = []
 	for p: Array in enemy_pos:
-		list.append({"kind": "light", "pos": p, "facing": -1})
-	return {"version": 1, "id": "9-9", "kind": "battle", "hits_limit": null,
+		list.append({"kind": kind, "pos": p, "facing": -1})
+	return {"version": 1, "id": "9-9", "kind": "battle", "hits_limit": null, "passive": passive,
 		"solids": [{"x": 0, "y": 640, "w": 1280, "h": 80}, {"x": 0, "y": 0, "w": 32, "h": 640}, {"x": 1248, "y": 0, "w": 32, "h": 640}],
-		"player_start": [80, 640], "enemies": list, "waves": [], "door": [1180, 640], "grade": {}}
+		"player_start": [80, 640], "enemies": list, "waves": [], "door": [1180, 640], "grade": {"s_chain": 3, "a_chain": 2, "par_seconds": 30}}
 
 
 const IDLE := {"move": 0, "aim": 0, "jump": false, "hit": false, "dodge": false}
@@ -173,6 +173,48 @@ func test_hitstop_grows_by_stage_and_caps() -> bool:
 		many.hitstop_left = 0
 		many.launch(i, Vector2(10, 0))
 	eq(many.hitstop_left, B.HITSTOP_MAX, "上限で止まる")
+	return true
+
+
+## INV-4・AC-7 を 6 種を混ぜて: 重い敵・盾の跳ね返し・爆発(1 tick に 1 段ずつ)・浮遊があっても、必ず止まり、同じ敵を 2 回数えない。
+func test_mixed_kinds_random_200_stop() -> bool:
+	var rng := Rng.new(20261205)
+	var kinds: Array = B.ENEMY_RADIUS.keys()
+	var worst := 0
+	var fails := 0
+	var booms := 0
+	for trial in 200:
+		var room := box_room([])
+		for i in 20:
+			room["enemies"].append({"kind": kinds[rng.range_int(kinds.size())], "pos": [60.0 + rng.unit() * 1160.0, 40.0 + rng.unit() * 560.0],
+				"facing": 1 if rng.range_int(2) == 0 else -1})
+		var w := World.new(room, trial)
+		for i in 1 + rng.range_int(20):
+			var ang := rng.unit() * TAU
+			w.launch(i, Vector2(cos(ang), sin(ang)) * (B.STOP_SPEED + rng.unit() * (float(B.LAUNCH_SPEED[3]) - B.STOP_SPEED)))
+		var seen := {}
+		var ticks := -1
+		for t in 20000:
+			w.step(IDLE)
+			for e: Dictionary in w.events():
+				if e["type"] == "launch":
+					if seen.has(e["id"]):
+						errors.append("AC-7: 試験 %d で id %d の launch が 1 つの連鎖で 2 回" % [trial, e["id"]])
+					seen[e["id"]] = true
+				elif e["type"] == "chain_end":
+					seen.clear()
+				elif e["type"] == "explode":
+					booms += 1
+			if w.hitstop_left == 0 and not w.enemies.any(func(b: Flight.Body) -> bool: return b.state == "fly" or b.state == "float"):
+				ticks = t + 1
+				break
+		if ticks < 0:
+			fails += 1
+			if fails <= 3:
+				errors.append("INV-4: 試験 %d が 2 万 tick で止まらない" % trial)
+		worst = maxi(worst, ticks)
+	ok(booms > 0, "爆発が起きた")
+	print("      6 種: 200 回、止まらなかった %d 回、一番長い %d tick、爆発 %d 回" % [fails, worst, booms])
 	return true
 
 

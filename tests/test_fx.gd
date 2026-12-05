@@ -46,6 +46,27 @@ func test_ac8_shake_zero_never_moves_camera() -> bool:
 	return true
 
 
+func test_phase2_events_keep_inv7() -> bool:
+	# 爆発・被弾・跳ね返しでも、揺れ 0 ならずれない・光を切ったら光らせない(INV-7)
+	var evs: Array = [{"type": "explode", "id": 1, "pos": [300, 400], "radius": 150.0}, {"type": "player_hurt", "hp": 4},
+		{"type": "block", "id": 2}, {"type": "room_fail", "reason": "hp"}]
+	var still := Fx.new()
+	still.shake_scale = 0.0
+	still.flash_on = false
+	var moving := Fx.new()
+	for i in evs.size():
+		still.on_event(evs[i], i * 10)
+		moving.on_event(evs[i], i * 10)
+	for ms in range(0, 400, 8):
+		eq(still.offset(ms), Vector2.ZERO, "揺れ 0 の %d ms" % ms)
+		eq(still.flash_ids(ms), [], "光なしの %d ms" % ms)
+	ok(moving.offset(20) != Vector2.ZERO, "普通の揺れではずれる")
+	eq(moving.boom_rings(20).size(), 1, "爆発の輪")
+	eq(moving.boom_rings(B.BOOM_MS + 1).size(), 0, "輪は消える")
+	eq(moving.fail["reason"], "hp", "失敗の表示")
+	return true
+
+
 func test_flash_off_never_lights() -> bool:
 	var off := Fx.new()
 	off.flash_on = false
@@ -86,6 +107,16 @@ func test_sfx_same_sound_not_doubled_in_frame() -> bool:
 	ok(not s.play("no_such_sound"), "知らない音は鳴らさず続ける")
 	eq(s.played, 2, "鳴らした数")
 	s.free()
+	return true
+
+
+func test_room_arg_picks_start_room() -> bool:
+	var main: Script = load("res://ui/main.gd")
+	var ids := ["1-1", "1-2", "1-3", "1-4"]
+	eq(main.first_room_of(["--room=1-3"], ids), 2, "--room=1-3")
+	eq(main.first_room_of(["--shake=0", "--room=1-4"], ids), 3, "ほかの引数と混ざっても")
+	eq(main.first_room_of(["--room=9-9"], ids), 0, "無い部屋は最初から")
+	eq(main.first_room_of([], ids), 0, "指定なし")
 	return true
 
 

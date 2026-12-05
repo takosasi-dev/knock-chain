@@ -1,8 +1,10 @@
 # 部屋の json(data/rooms/<区域>/<番号>.json、§9.4)の一覧・読み込み・検査。検査を通らない部屋は理由を返して読み込まない(INV-8)。
 # 位置の決まり: 敵の pos は当たりの円の中心、player_start と door は足元(床の上の点)。
+# §9.4 に無い欄: "passive": true の部屋は敵が歩かず攻撃しない(1-1〜1-3 の教える部屋)。詰め部屋は書かなくても攻撃しない(D-10)。
 extends RefCounted
 
 const B := preload("res://core/balance.gd")
+const Flight := preload("res://core/flight.gd")
 const DIR := "res://data/rooms"
 const KINDS := ["battle", "puzzle", "boss"]
 
@@ -73,6 +75,12 @@ static func validate(room: Dictionary, seen_ids: Dictionary = {}) -> Array:
 		e.append("%s: kind が %s のどれでもない" % [id, KINDS])
 	if kind == "puzzle" and (not (typeof(room.get("hits_limit")) in [TYPE_INT, TYPE_FLOAT]) or int(room["hits_limit"]) < 1):
 		e.append("%s: 詰め部屋の hits_limit が 1 以上の整数でない" % id)
+	if room.has("passive") and typeof(room["passive"]) != TYPE_BOOL:
+		e.append("%s: passive が真偽値でない" % id)
+	var g: Variant = room.get("grade")
+	if kind != "puzzle" and (typeof(g) != TYPE_DICTIONARY or not ["s_chain", "a_chain"].all(
+			func(k: String) -> bool: return typeof(g.get(k)) in [TYPE_INT, TYPE_FLOAT] and int(g[k]) >= 1)):
+		e.append("%s: grade の s_chain・a_chain が 1 以上の数でない" % id)
 	if typeof(room.get("solids")) != TYPE_ARRAY or typeof(room.get("enemies")) != TYPE_ARRAY:
 		e.append("%s: solids か enemies が無い" % id)
 		return e
@@ -97,7 +105,7 @@ static func validate(room: Dictionary, seen_ids: Dictionary = {}) -> Array:
 			continue
 		var c := Vector2(en["pos"][0], en["pos"][1])
 		var r: float = B.ENEMY_RADIUS[en["kind"]]
-		if not _inside_screen(Rect2(c - Vector2(r, r), Vector2(r, r) * 2)) or _circle_in_solids(c, r, solids):
+		if not _inside_screen(Rect2(c - Vector2(r, r), Vector2(r, r) * 2)) or Flight.circle_hits(c, r, solids):
 			e.append("%s: 敵 %d が壁に埋まっているか画面の外" % [id, i])
 	var ps := Vector2(room["player_start"][0], room["player_start"][1])
 	var pbox := Rect2(ps.x - B.PLAYER_W / 2.0, ps.y - B.PLAYER_H, B.PLAYER_W, B.PLAYER_H)
@@ -113,10 +121,3 @@ static func validate(room: Dictionary, seen_ids: Dictionary = {}) -> Array:
 static func _inside_screen(r: Rect2) -> bool:
 	return r.position.x >= 0 and r.position.y >= 0 and r.end.x <= B.SCREEN_W and r.end.y <= B.SCREEN_H
 
-
-static func _circle_in_solids(c: Vector2, r: float, solids: Array) -> bool:
-	for s: Rect2 in solids:
-		var q := Vector2(clampf(c.x, s.position.x, s.end.x), clampf(c.y, s.position.y, s.end.y))
-		if c.distance_to(q) < r - 0.5:  # 床に接しているのはよい
-			return true
-	return false

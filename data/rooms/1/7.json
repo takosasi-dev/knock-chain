@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "id": "1-7",
+  "kind": "battle",
+  "hits_limit": null,
+  "solids": [
+    { "x": 0, "y": 640, "w": 1280, "h": 80 },
+    { "x": 0, "y": 0, "w": 32, "h": 640 },
+    { "x": 1248, "y": 0, "w": 32, "h": 640 }
+  ],
+  "player_start": [160, 640],
+  "enemies": [
+    { "kind": "floater", "pos": [500, 530], "facing": -1 },
+    { "kind": "shooter", "pos": [1000, 614], "facing": -1 }
+  ],
+  "waves": [],
+  "door": [1180, 640],
+  "grade": { "s_chain": 2, "a_chain": 1, "par_seconds": 40 }
+}
