@@ -19,6 +19,21 @@ func setup(data: Dictionary, anim: String, facing: int = 1) -> void:
 	_place()
 
 
+## 動きと向きを変える。frame_index を渡すとそのコマから、hold が真ならそのコマで止める(溜めの構えなど)。
+func show_anim(anim: String, facing: int, frame_index: int = 0, hold: bool = false) -> void:
+	flip_h = facing < 0
+	if anim != animation or hold != _held:
+		play(anim)
+		frame = frame_index
+		if hold:
+			pause()
+		_held = hold
+	_place()
+
+
+var _held := false
+
+
 func _on_frame_changed() -> void:
 	frames_seen += 1
 	_place()
