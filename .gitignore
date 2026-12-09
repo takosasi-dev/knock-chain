@@ -14,3 +14,6 @@ __pycache__/
 
 # 字体の原本(tools/subset_font.py が取ってくる)
 /tools/font_src/
+
+# 曲(tools/gen_bgm.py が作る。tools/gd.py が test・export・devsmoke・import の前に無ければ作る)
+/assets/bgm/

@@ -51,6 +51,15 @@ static func repels(t: Body, dir: Vector2, speed: float) -> bool:
 	return false
 
 
+## 盾のボス(balance の BOSS の shield)が、from から飛んできた敵を盾で受けるか(削れない)。盾の敵と同じ決まり(前から・上からでない)。
+## 向きは位置から見る(当たった時には飛んできた敵の速さはもう跳ね返っている)。
+static func shield_blocks(t: Body, from: Vector2) -> bool:
+	if not is_boss(t.kind) or not B.BOSS[t.kind].get("shield", false) or from == t.pos:
+		return false
+	var dir := (t.pos - from).normalized()
+	return dir.x * t.facing < 0.0 and dir.y < absf(dir.x) - 0.001
+
+
 ## 床に立っていた敵を飛ばす向きを、少しだけ上へ向ける(床へ向くと数 tick で反射の上限を使い切り、その場で倒れる)。
 static func lift(dir: Vector2) -> Vector2:
 	return Vector2(dir.x, minf(dir.y, -sin(deg_to_rad(B.LAUNCH_MIN_LIFT_DEG)))).normalized()

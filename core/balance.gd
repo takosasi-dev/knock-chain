@@ -96,11 +96,11 @@ const BULLET_LIFE := 600  # 弾が消えるまでの tick(壁・床・画面の�
 const BOSS := {
 	"boss_1": {
 		"r": 64.0,  # 当たりの円の半径
-		"hp": 8,
+		"hp": 6,  # Phase 4 の前の決定で 8 → 6
 		"walk": 50.0,  # 近づく速さ
 		"walk_ticks": 150,  # 攻撃と攻撃の間に歩く長さ
 		"pattern": ["stomp", "rush"],
-		"stomp_windup": 72,  # 地響きの構え(予兆。TELEGRAPH_MIN_TICKS 以上)
+		"stomp_windup": 90,  # 地響きの構え(予兆。TELEGRAPH_MIN_TICKS 以上。Phase 4 の前の決定で 72 → 90)
 		"stomp_jump": 900.0,  # 跳ぶ速さ(落ちるのは G_PLAYER)
 		"stomp_range": 400.0,
 		"stomp_lift": 420.0,  # 揺れで雑魚を浮かせる上向きの速さ
@@ -113,6 +113,77 @@ const BOSS := {
 		"min_minions": 3,  # 生きている雑魚がこれより少ないと湧かせる
 		"spawn_grace": 60,  # 湧いた雑魚が動き出すまで
 		"spawn_clear": 140.0,  # 自分の体の真ん中からこれより近い所には湧かせない(次の tick にまた見る)
+	},
+	# 区域 2〜4 のボス(Phase 4 の担当の案)。上の boss_1 に足した決まり:
+	#   volley(扇撃ち): 構えてから、自分の体の真ん中へ volley_count 発を volley_spread 度ずつ開いて撃つ(弾は撃つ敵と同じ。殴ると消える)。
+	#   drop(落下): 宙に浮くボス(hover)だけ。真上から落ちて(体が痛い)床で地響き → 床で low_ticks 休む → rise_speed で元の高さへ戻る。
+	#   shield: 前(向いている側)から飛んできた敵は盾で受けて削れない(上から・後ろからは削れる)。向き直りは turn_ticks 遅れる。
+	#   hover: 宙に浮き、自分の真上へ横に動く(歩くのではない)。
+	"boss_2": {  # 区域 2: 扇撃ちと地響き。段の上から落とした雑魚も当てる
+		"r": 60.0,
+		"hp": 7,
+		"walk": 60.0,
+		"walk_ticks": 140,
+		"pattern": ["volley", "stomp"],
+		"volley_windup": 66,
+		"volley_count": 3,
+		"volley_spread": 16.0,
+		"volley_speed": 330.0,
+		"stomp_windup": 84,
+		"stomp_jump": 950.0,
+		"stomp_range": 420.0,
+		"stomp_lift": 420.0,
+		"rest": 90,
+		"angry_rest": 50,
+		"spawn_gap": 200,
+		"min_minions": 3,
+		"spawn_grace": 60,
+		"spawn_clear": 140.0,
+	},
+	"boss_3": {  # 区域 3: 前に盾。後ろか上から当てる。突進と扇撃ち
+		"r": 62.0,
+		"hp": 6,
+		"walk": 45.0,
+		"walk_ticks": 160,
+		"shield": true,
+		"turn_ticks": 100,
+		"pattern": ["rush", "volley"],
+		"rush_windup": 66,
+		"rush_speed": 520.0,
+		"rush_ticks": 110,
+		"volley_windup": 72,
+		"volley_count": 5,
+		"volley_spread": 12.0,
+		"volley_speed": 300.0,
+		"rest": 100,
+		"angry_rest": 60,
+		"spawn_gap": 190,
+		"min_minions": 3,
+		"spawn_grace": 60,
+		"spawn_clear": 140.0,
+	},
+	"boss_4": {  # 区域 4: 宙に浮く。扇撃ちと落下。落ちて床で休む間が当てどころ(宙にいる間は上向きに飛ばして当てる)
+		"r": 56.0,
+		"hp": 8,
+		"walk": 90.0,
+		"walk_ticks": 150,
+		"hover": true,
+		"pattern": ["volley", "drop"],
+		"volley_windup": 60,
+		"volley_count": 4,
+		"volley_spread": 14.0,
+		"volley_speed": 340.0,
+		"drop_windup": 72,
+		"stomp_range": 360.0,
+		"stomp_lift": 420.0,
+		"low_ticks": 160,
+		"rise_speed": 160.0,
+		"rest": 80,
+		"angry_rest": 45,
+		"spawn_gap": 190,
+		"min_minions": 3,
+		"spawn_grace": 60,
+		"spawn_clear": 140.0,
 	},
 }
 
@@ -172,6 +243,7 @@ const POPUP_MS := 1400  # 連鎖の合計の大きな表示(FR-12)
 const RESTART_HOLD_MS := 500  # やり直しの長押し(FR-27)
 const SFX_VOLUME_DB := -6.0
 const SFX_VOICES := 8
+const BGM_VOLUME_DB := -10.0  # 曲の大きさ(曲の WAV は最大 -6 dBFS。効果音より後ろに置く。Phase 4 で足した)
 const CHAIN_PITCH_MAX := 12  # 連鎖の音程を上げる上限(半音)
 
 const SMOKE_TIMEOUT_SECONDS := 100.0  # --smoke の打ち切り

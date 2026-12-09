@@ -250,7 +250,7 @@ func _draw_view() -> void:
 			"boom":
 				view.draw_arc(rp, rad * (0.4 + 0.6 * rt), 0.0, TAU, 48, Color(Kit.C_BOOM, 1.0 - rt), 10.0 * (1.0 - rt) + 2.0)
 			"stomp":
-				var fy := rp.y + float(B.BOSS["boss_1"]["r"]) - 4.0
+				var fy := rp.y - 4.0
 				var w := rad * (0.3 + 0.7 * rt)
 				view.draw_line(Vector2(rp.x - w, fy), Vector2(rp.x + w, fy), Color(Kit.C_WARN, 1.0 - rt), 12.0 * (1.0 - rt) + 2.0)
 			"spawn":
@@ -338,8 +338,61 @@ func _draw_telegraph(c: Vector2, r: float, left: int) -> void:
 	view.draw_string(Kit.font(800), c + Vector2(-8, -r - 14), S.TELEGRAPH, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Kit.C_WARN)
 
 
-## ボス(形だけ。Phase 5 で Blender の絵にする): 大きな丸い体に冠。地響きの構えでしゃがむ、突進は体の輪。
+## ボス(形だけ。Phase 5 で Blender の絵にする): 大きな丸い体に、区域ごとの飾り(冠・筒・兜と盾・羽)。
+## 構え(予兆)でしゃがむ、突進と落下は体の輪。盾は向いている側に出す(盾の側から当てても削れない)。
 func _draw_boss(e: Dictionary, now: int, lit: bool) -> void:
+	var kind: String = e["kind"]
+	if kind == "boss_1":
+		_draw_boss_1(e, now, lit)
+		return
+	var c := Vector2(e["pos"][0], e["pos"][1])
+	var r: float = e["r"]
+	var a := 1.0
+	if e["state"] == "down":
+		var t := fx.down_t(int(e["id"]), now)
+		if t < 0.0 or t >= 1.0:
+			return
+		a = 1.0 - t
+	var f: int = e["facing"]
+	var windup: bool = e["act"] == "windup"
+	var squash := 0.85 if windup else 1.0
+	var cc := c + Vector2(0, r * (1.0 - squash))
+	var line := Color(Kit.C_LINE, a)
+	match kind:  # 体の後ろの飾り
+		"boss_2":  # 頭の上の筒(扇撃ち)
+			var base := cc + Vector2(0, -r * squash * 0.8)
+			var tip := base + Vector2(f * r * 0.55, -r * 0.55)
+			view.draw_line(base, tip, line, r * 0.42 + 6.0)
+			view.draw_line(base, tip, Color(Kit.C_BOSS_METAL, a), r * 0.42)
+		"boss_4":  # 両脇の羽(宙に浮く)
+			var flap := sin(now * 0.012) * r * 0.25
+			for k: int in [-1, 1]:
+				var wing := PackedVector2Array([cc + Vector2(k * r * 0.7, -r * 0.2), cc + Vector2(k * r * 1.7, -r * 0.9 + flap),
+					cc + Vector2(k * r * 1.5, r * 0.1 + flap * 0.5)])
+				view.draw_colored_polygon(wing, Color(Kit.C_BOSS_WING, a))
+				view.draw_polyline(wing + PackedVector2Array([wing[0]]), line, 3.0)
+	view.draw_set_transform(cc, 0.0, Vector2(1.0, squash))
+	view.draw_circle(Vector2.ZERO, r + 4.0, line)
+	view.draw_circle(Vector2.ZERO, r, Color(Kit.C_BOSS[kind], a))
+	view.draw_circle(Vector2(0, r * 0.35), r * 0.55, Color(Kit.C_EYE_WHITE, a * 0.25))
+	if kind == "boss_3":  # 兜
+		view.draw_arc(Vector2.ZERO, r * 0.92, PI * 1.08, PI * 1.92, 24, Color(Kit.C_BOSS_METAL, a), r * 0.3)
+	if lit:
+		view.draw_circle(Vector2.ZERO, r + 4.0, Color(1, 1, 1, 0.9))
+	view.draw_set_transform(Vector2.ZERO)
+	_draw_eyes(cc + Vector2(0, -r * 0.1), r * 0.7, f, e["state"], a, now)
+	if kind == "boss_3":  # 前の大きな盾
+		var plate := Rect2(cc + Vector2(f * (r - 4.0) - (0.0 if f > 0 else 18.0), -r * 1.1), Vector2(18, r * 2.2))
+		view.draw_rect(plate, Color(Kit.C_SHIELD_PLATE, a))
+		view.draw_rect(plate, line, false, 4.0)
+	if windup:
+		_draw_telegraph(cc, r, int(e["act_left"]))
+	elif e["act"] in ["attack", "drop"]:
+		view.draw_arc(cc, r + 10.0, 0.0, TAU, 48, Kit.C_WARN, 6.0)
+
+
+## 区域 1 のボス(Phase 3 の形): 大きな丸い体に冠。
+func _draw_boss_1(e: Dictionary, now: int, lit: bool) -> void:
 	var c := Vector2(e["pos"][0], e["pos"][1])
 	var r: float = e["r"]
 	var a := 1.0
@@ -360,7 +413,7 @@ func _draw_boss(e: Dictionary, now: int, lit: bool) -> void:
 	view.draw_polyline(crown, Color(Kit.C_LINE, a), 3.0)
 	view.draw_set_transform(cc, 0.0, Vector2(1.0, squash))
 	view.draw_circle(Vector2.ZERO, r + 4.0, Color(Kit.C_LINE, a))
-	view.draw_circle(Vector2.ZERO, r, Color(Kit.C_BOSS, a))
+	view.draw_circle(Vector2.ZERO, r, Color(Kit.C_BOSS["boss_1"], a))
 	view.draw_circle(Vector2(0, r * 0.35), r * 0.55, Color(Kit.C_EYE_WHITE, a * 0.25))  # お腹
 	if lit:
 		view.draw_circle(Vector2.ZERO, r + 4.0, Color(1, 1, 1, 0.9))
@@ -395,7 +448,7 @@ func _draw_top() -> void:
 		var bx := B.SCREEN_W - 48.0 - bw
 		top.draw_string(font, Vector2(bx, 40), S.HUD_BOSS % [boss_name, int(boss["hp"]), int(boss["max"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Kit.C_TEXT)
 		top.draw_rect(Rect2(bx, 52, bw, 16), Kit.C_HP_EMPTY)
-		top.draw_rect(Rect2(bx, 52, bw * float(boss["hp"]) / float(boss["max"]), 16), Kit.C_BOSS)
+		top.draw_rect(Rect2(bx, 52, bw * float(boss["hp"]) / float(boss["max"]), 16), Kit.C_BOSS[world.boss().kind])
 		top.draw_rect(Rect2(bx, 52, bw, 16), Kit.C_LINE, false, 2.0)
 	if not fx.fail.is_empty():
 		var msg: String = S.FAIL[fx.fail["reason"]]

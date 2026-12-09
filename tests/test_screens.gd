@@ -6,6 +6,7 @@ extends "res://tests/suite.gd"
 const B := preload("res://core/balance.gd")
 const Main := preload("res://ui/main.gd")
 const SaveStore := preload("res://save/save_store.gd")
+const S := preload("res://core/strings.gd")
 const DIR := "user://test_main"
 
 
@@ -141,5 +142,36 @@ func test_clear_shows_result_and_records() -> bool:
 	ok(m.room.world == w, "結果の画面の間は長押しのやり直しが効かない(部屋が止まっている)")
 	m._on_result("next", "1-1")
 	eq(m.room.room_id, "1-2", "次の部屋へ")
+	m.free()
+	return true
+
+
+func test_area_select_fits_with_all_areas_open() -> bool:
+	# 区域が 4 つとも開いても、区域選択の画面の並びが 720 px の高さに収まる(はみ出した部屋は選べても見えない)
+	var m := make_main()
+	m.store.data["areas_open"] = 4
+	m.show_areas("4-9")
+	var need: float = m.current.box.get_combined_minimum_size().y
+	ok(need <= B.SCREEN_H, "区域選択の並びの高さ %d が %d 以下" % [need, B.SCREEN_H])
+	for id: String in ["1-1", "2-1", "3-9", "4-9"]:
+		ok(m.current.find_child("room_" + id, true, false) != null, "%s のボタンがある" % id)
+	m.free()
+	return true
+
+
+func test_last_boss_does_not_open_a_missing_area() -> bool:
+	# 区域 4 のボスを倒しても、無い区域 5 は開かない(結果の画面に「次の区域が開いた」を出さない)
+	var m := make_main()
+	m.store.data["areas_open"] = 4
+	m.play("4-9")
+	m._on_cleared({"id": "4-9", "grade": "A", "max_chain": 2, "hurt": 0, "ticks": 3000})
+	eq(m.store.areas_open(), 4, "区域は 4 まで")
+	ok(m.current.find_child("*", true, false) != null, "結果の画面")
+	var texts: Array = m.current.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text)
+	ok(not S.RESULT_AREA_OPEN in texts, "「次の区域が開いた」を出さない: %s" % [texts])
+	m.play("3-9")
+	m._on_cleared({"id": "3-9", "grade": "A", "max_chain": 2, "hurt": 0, "ticks": 3000})
+	var t3: Array = m.current.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text)
+	ok(S.RESULT_AREA_OPEN in t3 or m.store.areas_open() == 4, "区域 3 のボスで区域 4(開いていれば出さない)")
 	m.free()
 	return true

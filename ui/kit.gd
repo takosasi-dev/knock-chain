@@ -39,8 +39,10 @@ const C_LINE := Color("#1A1420")
 const C_EYE_WHITE := Color("#F6F1E7")
 const C_TEXT := Color("#F6F1E7")
 const C_AIM := [Color("#F6F1E7"), Color("#F4D23C"), Color("#F29A3C"), Color("#E8553D")]  # 弱打・溜め 1・2・3
-const C_BOSS := Color("#B8475A")
+const C_BOSS := {"boss_1": Color("#B8475A"), "boss_2": Color("#3F8F8A"), "boss_3": Color("#5B5FA8"), "boss_4": Color("#8E4FA0")}
 const C_BOSS_CROWN := Color("#F4D23C")
+const C_BOSS_METAL := Color("#9AA3B5")  # 区域 2 のボスの筒・区域 3 のボスの盾と兜
+const C_BOSS_WING := Color("#E8E0F4")  # 区域 4 のボスの羽
 const C_SPAWN := Color("#7FC8A9")
 # 画面(タイトル・区域選択・結果・設定・一時停止)
 const C_BG := Color("#1B1820")

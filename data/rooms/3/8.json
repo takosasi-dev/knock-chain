@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "3-8",
+  "kind": "puzzle",
+  "hits_limit": 2,
+  "solids": [
+    { "x": 0, "y": 640, "w": 1280, "h": 80 },
+    { "x": 0, "y": 0, "w": 32, "h": 640 },
+    { "x": 1248, "y": 0, "w": 32, "h": 640 },
+    { "x": 740, "y": 528, "w": 180, "h": 12 }
+  ],
+  "player_start": [160, 640],
+  "enemies": [
+    { "kind": "light", "pos": [420, 614], "facing": -1 },
+    { "kind": "bomb", "pos": [500, 616], "facing": -1 },
+    { "kind": "heavy", "pos": [600, 604], "facing": -1 },
+    { "kind": "light", "pos": [720, 614], "facing": -1 },
+    { "kind": "bomb", "pos": [780, 504], "facing": -1 },
+    { "kind": "light", "pos": [860, 502], "facing": -1 },
+    { "kind": "floater", "pos": [960, 450], "facing": -1 },
+    { "kind": "bomb", "pos": [1060, 616], "facing": -1 },
+    { "kind": "shield", "pos": [1150, 612], "facing": -1 }
+  ],
+  "waves": [],
+  "door": [100, 640],
+  "grade": { "s_chain": 9, "a_chain": 6, "par_seconds": 40 }
+}

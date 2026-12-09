@@ -19,7 +19,7 @@ const BOSS_DOWN := "%s を倒した!"
 const FAIL := {"hp": "倒れた… 部屋の最初から", "hits": "失敗… もう一度"}
 const ROOM_ERROR := "部屋を読めません。区域選択へ戻ります"
 const SHEET_ERROR := "assets/sprites/player.json を読めない"
-const BOSS_NAMES := {"boss_1": "ずしん親方"}
+const BOSS_NAMES := {"boss_1": "ずしん親方", "boss_2": "つぶて大筒", "boss_3": "盾の殿様", "boss_4": "宙の大王"}
 
 # タイトル
 const TITLE_START := "はじめる"

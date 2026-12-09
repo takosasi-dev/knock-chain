@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "2-7",
+  "kind": "battle",
+  "hits_limit": null,
+  "solids": [
+    { "x": 0, "y": 640, "w": 1280, "h": 80 },
+    { "x": 0, "y": 0, "w": 32, "h": 640 },
+    { "x": 1248, "y": 0, "w": 32, "h": 640 },
+    { "x": 780, "y": 528, "w": 140, "h": 12 },
+    { "x": 900, "y": 416, "w": 348, "h": 12 }
+  ],
+  "player_start": [160, 640],
+  "enemies": [
+    { "kind": "light", "pos": [480, 614], "facing": -1 },
+    { "kind": "light", "pos": [560, 614], "facing": -1 },
+    { "kind": "shield", "pos": [700, 612], "facing": -1 },
+    { "kind": "light", "pos": [780, 614], "facing": -1 },
+    { "kind": "floater", "pos": [640, 450], "facing": -1 },
+    { "kind": "light", "pos": [1000, 390], "facing": -1 },
+    { "kind": "shooter", "pos": [1150, 390], "facing": -1 }
+  ],
+  "waves": [],
+  "door": [1180, 640],
+  "grade": { "s_chain": 6, "a_chain": 4, "par_seconds": 45 }
+}

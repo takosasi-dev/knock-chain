@@ -196,18 +196,52 @@ static func _shooter(b: Flight.Body, ctx: Dictionary, side: int, out: Array) -> 
 	_windup(b, B.SHOOTER_WINDUP, out)
 
 
-## ボス(balance の BOSS): 自分へ歩く → 構え(予兆)→ pattern の順に地響きか突進 → 休み。直接殴っても飛ばない(Flight.repels)。
+## ボス(balance の BOSS): 自分へ歩く(hover は宙を横に動く)→ 構え(予兆)→ pattern の順に攻撃 → 休み。直接殴っても飛ばない(Flight.repels)。
+## 攻撃: stomp(跳んで着地の地響き)・rush(突進)・volley(扇に弾をまとめて撃つ)・drop(宙から落ちて地響き → 床で low の間休む → rise で戻る)。
 static func _boss(b: Flight.Body, ctx: Dictionary, side: int, out: Array) -> void:
 	var p: Dictionary = B.BOSS[b.kind]
 	if b.act == "windup":
 		if not _windup_done(b):
 			return
-		if b.attack == "stomp":
-			b.act = "jump"
-			b.vel = Vector2(0, -float(p["stomp_jump"]))
-		else:
-			b.act = "attack"
-			b.act_t = int(p["rush_ticks"])
+		match b.attack:
+			"stomp":
+				b.act = "jump"
+				b.vel = Vector2(0, -float(p["stomp_jump"]))
+			"rush":
+				b.act = "attack"
+				b.act_t = int(p["rush_ticks"])
+			"volley":
+				_volley(b, ctx, p, out)
+				_boss_rest(b, p)
+				return
+			"drop":
+				b.act = "drop"
+				b.vel = Vector2.ZERO
+	if b.act == "drop":  # 宙から落ちる。落ちている間は体が痛い。床に着いたら地響き
+		out.append({"type": "strike", "id": b.id, "pos": b.pos, "r": b.r})
+		b.vel.y += B.G_PLAYER * B.DT
+		b.pos.y += b.vel.y * B.DT
+		var landed := false
+		for s: Rect2 in ctx["solids"]:  # 食い込んだ床の上に乗せる
+			if s.position.y > b.pos.y - b.r and Flight.circle_hits(b.pos, b.r, [s]):
+				b.pos.y = s.position.y - b.r
+				landed = true
+		if landed:
+			b.vel = Vector2.ZERO
+			out.append({"type": "stomp", "id": b.id, "pos": b.pos, "range": float(p["stomp_range"]), "lift": float(p["stomp_lift"])})
+			b.act = "low"
+			b.act_t = int(p["low_ticks"])
+		return
+	if b.act == "low":  # 床で休む(床の雑魚を当てやすい間)
+		b.act_t -= 1
+		if b.act_t <= 0:
+			b.act = "rise"
+		return
+	if b.act == "rise":  # 置いた所の高さへ戻る
+		b.pos.y = move_toward(b.pos.y, b.origin.y, float(p["rise_speed"]) * B.DT)
+		if b.pos.y <= b.origin.y:
+			_boss_rest(b, p)
+		return
 	if b.act == "jump":  # 跳んで、置いた所の高さに着地する(ボスの部屋の床は平ら)
 		b.vel.y += B.G_PLAYER * B.DT
 		b.pos.y += b.vel.y * B.DT
@@ -225,19 +259,45 @@ static func _boss(b: Flight.Body, ctx: Dictionary, side: int, out: Array) -> voi
 		return
 	if _resting(b):
 		return
-	b.facing = side
+	_boss_face(b, p, side)
 	if b.act != "walk":
 		b.act = "walk"
 		b.act_t = int(p["walk_ticks"])
 	b.act_t -= 1
 	var player_pos: Vector2 = ctx["player_pos"]
-	if absf(player_pos.x - b.pos.x) > b.r:
+	if p.get("hover", false):  # 宙に浮くボス: 自分の真上へ横に動く(壁に食い込む所へは動かない)
+		var dx := clampf(player_pos.x - b.pos.x, -float(p["walk"]) * B.DT, float(p["walk"]) * B.DT)
+		if not Flight.circle_hits(b.pos + Vector2(dx, 0), b.r, ctx["solids"]):
+			b.pos.x += dx
+	elif absf(player_pos.x - b.pos.x) > b.r:
 		walk(b, side * float(p["walk"]) * B.DT, ctx)
 	if b.act_t <= 0:
 		var pattern: Array = p["pattern"]
 		b.attack = pattern[b.turn % pattern.size()]
 		b.turn += 1
 		_windup(b, int(p[b.attack + "_windup"]), out)
+
+
+## 向き: turn_ticks があるボス(盾)は、自分が後ろへ回ってから turn_ticks 経って向き直る(後ろから当てる間を作る)。無ければすぐ向く。
+static func _boss_face(b: Flight.Body, p: Dictionary, side: int) -> void:
+	var turn := int(p.get("turn_ticks", 0))
+	if turn <= 0:
+		b.facing = side
+		return
+	b.turn_t = 0 if side == b.facing else b.turn_t + 1
+	if b.turn_t >= turn:
+		b.facing = side
+		b.turn_t = 0
+
+
+## 扇に弾をまとめて撃つ: 自分の体の真ん中へ向けて volley_count 発、volley_spread 度ずつ開く。弾は体の縁から出る。
+static func _volley(b: Flight.Body, ctx: Dictionary, p: Dictionary, out: Array) -> void:
+	var player_pos: Vector2 = ctx["player_pos"]
+	var aim := (player_pos + Vector2(0, -B.PLAYER_H / 2.0) - b.pos).normalized()
+	var n := int(p["volley_count"])
+	for k in n:
+		var dir := aim.rotated(deg_to_rad(float(p["volley_spread"]) * (k - (n - 1) / 2.0)))
+		out.append({"type": "shoot", "id": b.id, "pos": b.pos + dir * b.r, "vel": dir * float(p["volley_speed"])})
 
 
 ## 攻撃の後の休み。体力が半分以下なら短い。

@@ -1,6 +1,7 @@
 # 画面の切り替え: タイトル → 区域選択 → 部屋 → 結果、設定・一時停止(§2・FR-23〜FR-25)。部屋は ui/room_view.gd、画面は ui/<名前>.gd。
 # 保存(save/save_store.gd)を読み、設定をすぐ効かせて書く。窓のフォーカスが外れた・ゲームパッドが抜けたら一時停止(FR-24)。
-# --smoke: タイトルから設定を 1 つ変え、区域選択 → 区域 1 の全部屋を記録のとおり自動で遊び(結果の画面を通る)、保存を読み直して見る。
+# --smoke: タイトルから設定を 1 つ変え、区域選択 → 区域 1 の全部屋と、区域 2〜4 の最初の部屋とボスを記録のとおり自動で遊び(結果の画面を通る)、
+# 保存を読み直して見る(区域 4 まで開いた・遊んだ部屋の記録)。区域選択で選んだ部屋のボタンが画面の中に見えていることも見る。
 extends Node2D
 
 const B := preload("res://core/balance.gd")
@@ -9,6 +10,7 @@ const RoomStore := preload("res://core/room_store.gd")
 const SaveStore := preload("res://save/save_store.gd")
 const RoomView := preload("res://ui/room_view.gd")
 const Sfx := preload("res://audio/sfx.gd")
+const Bgm := preload("res://audio/bgm.gd")
 const Title := preload("res://ui/title.gd")
 const AreaSelect := preload("res://ui/area_select.gd")
 const Result := preload("res://ui/result.gd")
@@ -40,6 +42,7 @@ const UI_EXTRA := {
 var save_path := "user://save.json"  # テストと --smoke は別の場所にする(本物の保存を触らない)
 var store: SaveStore
 var sfx: Sfx
+var bgm: Bgm
 var room: RoomView
 var menus := CanvasLayer.new()
 var screen := ""  # "title" | "areas" | "room" | "result" | "settings" | "pause"
@@ -57,6 +60,7 @@ var _smoke_seen := {"launch": 0, "collide": 0, "down": 0, "door_open": 0, "room_
 var _smoke_screens := {}
 var _smoke_best_chain := 0
 var _smoke_grades: Array = []
+var _smoke_bad: Array = []  # 見つからなかった部屋のボタン・画面の外にあった部屋のボタン
 
 
 static func register_inputs() -> void:
@@ -114,6 +118,8 @@ func _ready() -> void:
 	store.load_or_new()
 	sfx = Sfx.new()
 	add_child(sfx)
+	bgm = Bgm.new()
+	add_child(bgm)
 	room = RoomView.new()
 	room.sfx = sfx
 	room.smoke = smoke
@@ -157,6 +163,7 @@ func _set_screen(name: String, node: Control) -> void:
 
 
 func show_title() -> void:
+	bgm.stop()
 	room.visible = false
 	room.world = null
 	var t := Title.new()
@@ -176,6 +183,7 @@ func _on_title(what: String) -> void:
 
 
 func show_areas(focus_id: String) -> void:
+	bgm.stop()
 	room.visible = false
 	room.world = null
 	room.paused = true
@@ -195,6 +203,7 @@ func _on_areas(what: String) -> void:
 func play(id: String) -> void:
 	_set_screen("room", null)
 	room.visible = true
+	bgm.play_area(int(id.split("-")[0]))  # 区域ごとに 1 曲(FR-30)
 	room.start(id)
 
 
@@ -266,7 +275,7 @@ func _on_joy_connection(_device: int, connected: bool) -> void:
 func _on_cleared(info: Dictionary) -> void:
 	var id: String = info["id"]
 	var was_open := store.areas_open()
-	var is_new := store.record_clear(id, info["grade"], int(info["max_chain"]), int(info["ticks"]), kinds.get(id, "") == "boss")
+	var is_new := store.record_clear(id, info["grade"], int(info["max_chain"]), int(info["ticks"]), kinds.get(id, "") == "boss", last_area())
 	_smoke_grades.append(info["grade"])
 	var r := Result.new()
 	r.setup(info, store.room_best(id), is_new, _next_in_area(id) != "", store.areas_open() > was_open)
@@ -284,6 +293,11 @@ func _on_result(what: String, id: String) -> void:
 			play(id)
 		"areas", "back":
 			show_areas(id)
+
+
+## 一番後ろの区域の番号(data/rooms の区域のフォルダ)。
+func last_area() -> int:
+	return int(room_ids[-1].split("-")[0]) if not room_ids.is_empty() else 0
 
 
 ## 同じ区域の次の部屋の id(最後なら "")。
@@ -311,6 +325,11 @@ func _smoke_setup() -> void:
 		else:
 			_smoke_plan.append(["result", "ui_down"])
 			_smoke_plan.append(["result", "ui_accept"])
+	# 区域 2 から後ろ: 区域選択で最初の部屋とボスの部屋を選んで遊び、結果から戻る(Esc)。部屋のボタンは区域が開いていないと無い
+	for id: String in smoke_rooms().slice(area1.size()):
+		_smoke_plan.append(["areas", "pick:" + id])
+		_smoke_plan.append(["areas", "ui_accept"])
+		_smoke_plan.append(["result", "ui_cancel"])
 	_smoke_plan.append(["areas", "end"])
 
 
@@ -329,6 +348,20 @@ func _process(_delta: float) -> void:
 	if step[1] == "end":
 		_smoke_end(true)
 		return
+	if step[1].begins_with("pick:"):  # 区域選択でその部屋のボタンを選ぶ(区域が開いていなければボタンが無いので失敗)
+		var b := current.find_child("room_" + step[1].trim_prefix("pick:"), true, false) as Control
+		if b == null:
+			_smoke_bad.append("no " + step[1])
+			_smoke_end(false)
+			return
+		b.grab_focus()
+		return
+	if screen == "areas" and step[1] == "ui_accept":  # 選んでいる部屋のボタンが画面の中(枠の中)に見えている
+		var f := get_viewport().gui_get_focus_owner()
+		var view := Rect2(Vector2.ZERO, Vector2(B.SCREEN_W, B.SCREEN_H))
+		var frame: Control = f.get_parent().get_parent().get_parent() if f != null else null  # ボタン → 区域の格子 → 並び → 枠
+		if f == null or not view.encloses(f.get_global_rect()) or (frame is ScrollContainer and not frame.get_global_rect().grow(1.0).encloses(f.get_global_rect())):
+			_smoke_bad.append("hidden " + (str(f.name) if f != null else "none"))
 	for pressed: bool in [true, false]:
 		var ev := InputEventAction.new()
 		ev.action = step[1]
@@ -343,16 +376,29 @@ func _smoke_count(e: Dictionary) -> void:
 		_smoke_best_chain = maxi(_smoke_best_chain, int(e["count"]))
 
 
+## --smoke で遊ぶ部屋: 区域 1 の全部屋と、区域 2 から後ろの最初の部屋とボスの部屋。
+func smoke_rooms() -> Array:
+	var out: Array = room_ids.filter(func(id: String) -> bool: return id.begins_with("1-"))
+	for a in range(2, last_area() + 1):
+		var ids: Array = room_ids.filter(func(id: String) -> bool: return id.begins_with("%d-" % a))
+		out.append(ids[0])
+		out.append(ids.filter(func(id: String) -> bool: return kinds.get(id, "") == "boss")[0])
+	return out
+
+
 func _smoke_end(finished: bool) -> void:
-	var area1: Array = room_ids.filter(func(id: String) -> bool: return id.begins_with("1-"))
+	var area1: Array = smoke_rooms()
 	var counts := " ".join(_smoke_seen.keys().map(func(k: String) -> String: return "%s=%d" % [k, _smoke_seen[k]]))
 	var saved := SaveStore.new(save_path)  # 書いた保存を読み直して見る
 	saved.load_or_new()
-	print("SMOKE rooms=%d %s best_chain=%d grades=%s screens=%s saved_rooms=%d areas_open=%d shake=%s sfx=%d" % [area1.size(), counts,
+	print("SMOKE rooms=%d %s best_chain=%d grades=%s screens=%s saved_rooms=%d areas_open=%d shake=%s sfx=%d bgm=%d" % [area1.size(), counts,
 		_smoke_best_chain, "".join(_smoke_grades), ",".join(_smoke_screens.keys()), saved.data["rooms"].size(), saved.areas_open(),
-		saved.setting("shake"), sfx.played])
-	var ok: bool = finished and not saved.broken and area1.size() == 9 and _smoke_seen["room_clear"] == area1.size()
-	ok = ok and area1.all(func(id: String) -> bool: return saved.data["rooms"].has(id)) and saved.areas_open() == 2
+		saved.setting("shake"), sfx.played, bgm.loaded()])
+	print("SMOKE areas_last=%d bad=%s" % [last_area(), _smoke_bad])
+	var ok: bool = finished and not saved.broken and area1.size() == 9 + 2 * (last_area() - 1) and _smoke_seen["room_clear"] == area1.size()
+	ok = ok and area1.all(func(id: String) -> bool: return saved.data["rooms"].has(id)) and saved.areas_open() == last_area() and last_area() == 4
+	ok = ok and _smoke_bad.is_empty() and _smoke_seen["boss_down"] == last_area()
+	ok = ok and bgm.loaded() == Bgm.AREAS  # 書き出しに曲が入っていること(読めない曲は音なしで続くので、ここで見る)
 	ok = ok and saved.setting("shake") != "full" and _smoke_best_chain >= 3 and _smoke_seen["collide"] > 0
 	for k: String in ["telegraph", "player_hurt", "block", "explode", "shot", "room_fail", "boss_hit", "boss_down", "spawn", "boss_stomp"]:
 		ok = ok and _smoke_seen[k] > 0

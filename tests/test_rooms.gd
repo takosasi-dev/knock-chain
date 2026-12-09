@@ -92,6 +92,18 @@ func test_replays_clear_rooms() -> bool:
 	return true
 
 
+func test_replays_reach_grade_targets() -> bool:
+	# 評価の目標に届く(S が出せない部屋を作らない): 戦闘部屋は記録で s_chain、ボスの部屋は a_chain の連鎖が出る
+	for id: String in RoomStore.list_ids():
+		var room: Dictionary = RoomStore.load_room(id)["room"]
+		if room["kind"] == "puzzle":
+			continue
+		var best := best_chain_of(play(id)["events"])
+		var want := int(room["grade"]["s_chain"]) if room["kind"] == "battle" else int(room["grade"]["a_chain"])
+		ok(best >= want, "%s: 記録の最大連鎖 %d が目標 %d 以上" % [id, best, want])
+	return true
+
+
 func test_inv1_every_room_same_snapshot() -> bool:
 	# INV-1: 敵が動く部屋(乱数を使う爆発する敵・弾・失敗からのやり直しを含む)でも、同じ記録なら最後の snapshot が同じ
 	for id: String in RoomStore.list_ids():
@@ -136,15 +148,22 @@ func test_area1_rooms_play_as_designed() -> bool:
 	return true
 
 
-## AC-10 のうち区域 1: 部屋 8 とボス部屋 1、詰め部屋が 1 つ以上(区域 2〜4 は Phase 4)。
-func test_area1_has_eight_rooms_and_boss() -> bool:
-	var kinds := {}
-	for id: String in RoomStore.list_ids().filter(func(i: String) -> bool: return i.begins_with("1-")):
-		var k: String = RoomStore.load_room(id)["room"]["kind"]
-		kinds[k] = kinds.get(k, 0) + 1
-	eq(kinds.get("boss", 0), 1, "ボス部屋 1")
-	eq(kinds.get("battle", 0) + kinds.get("puzzle", 0), 8, "部屋 8")
-	ok(kinds.get("puzzle", 0) >= 1, "詰め部屋がある")
+## AC-10: 区域 1〜4 に部屋 8(詰め部屋が 1 つ以上)とボス部屋 1。ボス部屋は区域の番号のボス(boss_<区域>)で、記録で倒せる。
+func test_every_area_has_eight_rooms_and_boss() -> bool:
+	for area in range(1, 5):
+		var kinds := {}
+		var ids: Array = RoomStore.list_ids().filter(func(i: String) -> bool: return i.begins_with("%d-" % area))
+		for id: String in ids:
+			var room: Dictionary = RoomStore.load_room(id)["room"]
+			kinds[room["kind"]] = kinds.get(room["kind"], 0) + 1
+			if room["kind"] == "boss":
+				ok(room["enemies"].any(func(en: Dictionary) -> bool: return en["kind"] == "boss_%d" % area), "%s のボスは boss_%d" % [id, area])
+				var t: Array = play(id)["events"].map(func(e: Dictionary) -> String: return e["type"])
+				ok(t.count("boss_hit") >= int(B.BOSS["boss_%d" % area]["hp"]) and "boss_down" in t and "spawn" in t,
+					"%s: 雑魚が湧き、飛ばした雑魚でボスを倒す" % id)
+		eq(kinds.get("boss", 0), 1, "区域 %d のボス部屋" % area)
+		eq(kinds.get("battle", 0) + kinds.get("puzzle", 0), 8, "区域 %d の部屋" % area)
+		ok(kinds.get("puzzle", 0) >= 1, "区域 %d に詰め部屋がある" % area)
 	return true
 
 

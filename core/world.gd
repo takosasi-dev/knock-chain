@@ -168,7 +168,7 @@ func _stomp(a: Dictionary) -> void:
 	var bs := boss()
 	var floor_y: float = a["pos"].y + bs.r
 	var range_x: float = a["range"]
-	_events.append({"type": "boss_stomp", "id": a["id"], "pos": _xy(a["pos"]), "range": range_x})
+	_events.append({"type": "boss_stomp", "id": a["id"], "pos": _xy(a["pos"]), "range": range_x, "floor": floor_y})
 	if player.on_ground and absf(player.pos.y - floor_y) < 2.0 and absf(player.pos.x - a["pos"].x) <= range_x:
 		hurt()
 	for e: Flight.Body in enemies:
@@ -358,8 +358,11 @@ func _apply(raw: Array) -> void:
 				_events.append({"type": "collide", "a": r["a"], "b": r["b"]})
 				if r.get("repelled", false):
 					_events.append({"type": "block", "id": r["b"]})
-				if r["b"] == boss_id:  # 直撃だけ削る(爆発する敵は当たって爆発する前の直撃で数える)
-					_boss_hit(r["a"])
+				if r["b"] == boss_id:  # 直撃だけ削る(爆発する敵は当たって爆発する前の直撃で数える)。盾のボスは前からの直撃を受ける
+					if Flight.shield_blocks(boss(), enemies[r["a"]].pos):
+						_events.append({"type": "boss_guard", "id": boss_id, "by": r["a"]})
+					else:
+						_boss_hit(r["a"])
 				# 連鎖の外(自分で爆発した敵に飛ばされた等)で飛んだ物は数えない(§9.7)。ボスが倒れて一緒に倒れた物も数えない
 				if r["launched"] and chain.active and enemies[r["b"]].state != "down":
 					_counted(enemies[r["b"]])

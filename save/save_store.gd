@@ -102,12 +102,14 @@ func room_best(id: String) -> Dictionary:
 
 
 ## 部屋を抜けた結果を記録して書く。最高が変わったら真(結果の画面の「新記録」)。ボスの部屋なら次の区域を開く(FR-23)。
-func record_clear(id: String, grade: String, max_chain: int, ticks: int, boss_room: bool) -> bool:
+## last_area を渡すと、それより先の区域は開かない(最後の区域のボスを倒しても、無い区域は開かない)。
+func record_clear(id: String, grade: String, max_chain: int, ticks: int, boss_room: bool, last_area: int = 0) -> bool:
 	var old := room_best(id)
 	var best := Grade.merge_best(old, grade, max_chain, ticks)
 	data["rooms"][id] = best
 	if boss_room:
-		data["areas_open"] = maxi(int(data["areas_open"]), int(id.split("-")[0]) + 1)
+		var next := int(id.split("-")[0]) + 1
+		data["areas_open"] = maxi(int(data["areas_open"]), mini(next, last_area) if last_area > 0 else next)
 	save()
 	# json から読んだ数は float なので、int にそろえて比べる
 	return old.is_empty() or best["grade"] != old["grade"] or int(best["best_chain"]) != int(old["best_chain"]) \

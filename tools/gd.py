@@ -2,10 +2,10 @@
 Godot の場所は環境変数 GODOT、Blender は BLENDER(無ければ PATH の godot / blender)。user:// は build/appdata に分ける。
 写し元: dash-cut の tools/gd.py(コミット ccf5ee2)。Windows の exe 用に export と smoke を変えた。
 
-    python tools/gd.py import
+    python tools/gd.py import          (test・export・devsmoke も、曲 assets/bgm/*.wav が無ければ tools/gen_bgm.py で先に作る)
     python tools/gd.py test [test_core ...]
     python tools/gd.py export          build/KnockChain.exe を作る
-    python tools/gd.py smoke           書き出した exe を --headless --smoke で起動し(タイトルから区域 1 の全部屋を記録のとおり自動で遊ぶ)、終了コード 0 と SMOKE_OK を見る
+    python tools/gd.py smoke           書き出した exe を --headless --smoke で起動し(タイトルから区域 1 の全部屋と区域 2〜4 の最初の部屋とボスを記録のとおり自動で遊ぶ)、終了コード 0 と SMOKE_OK を見る
     python tools/gd.py devsmoke        書き出さずに、開発版の Godot で同じ smoke を回す(実行時エラーを SCRIPT ERROR で拾う)
     python tools/gd.py art [<物> ...]  Blender で描き出し(art_out/)、シートにまとめる(assets/sprites/)
     python tools/gd.py run res://tools/<スクリプト>.gd [引数 ...]
@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GODOT = os.environ.get("GODOT", "godot")
 BLENDER = os.environ.get("BLENDER", "blender")
 EXE = ROOT / "build" / "KnockChain.exe"
+BGM = [ROOT / "assets" / "bgm" / f"area{n}.wav" for n in range(1, 5)]  # tools/gen_bgm.py が作る(git に入れない)
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -56,12 +57,24 @@ def godot(args: list[str], timeout: int = 600, need: bytes = b"") -> int:
     return _run([GODOT, "--headless", "--path", str(ROOT), *args], timeout, need)
 
 
+def ensure_bgm() -> int:
+    """曲の WAV が 1 つでも無ければ作り、Godot に取り込ませる(まっさらに clone した所からでも書き出せるように)。"""
+    if all(p.exists() for p in BGM):
+        return 0
+    code = _run([sys.executable, str(ROOT / "tools" / "gen_bgm.py")], 600, need=b"BGM_OK")
+    return code if code != 0 else godot(["--import"])
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if len(sys.argv) < 2:
         print(__doc__)
         return 2
     cmd, rest = sys.argv[1], sys.argv[2:]
+    if cmd in ("import", "test", "export", "devsmoke"):  # 曲が無ければ先に作って取り込む
+        code = ensure_bgm()
+        if code != 0:
+            return code
     if cmd == "import":
         return godot(["--import"])
     if cmd == "test":

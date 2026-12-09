@@ -33,13 +33,13 @@ func on_event(e: Dictionary, now: int) -> void:
 		"chain_end":
 			popup = {"count": int(e["count"]), "score": int(e["score"]), "at": now}
 			_shake(B.SHAKE_CHAIN_END, now)
-		"block":
+		"block", "boss_guard":
 			_flash(int(e["id"]), now)
 		"explode":
 			booms.append({"kind": "boom", "pos": Vector2(e["pos"][0], e["pos"][1]), "radius": float(e["radius"]), "at": now})
 			_shake(B.SHAKE_EXPLODE, now)
 		"boss_stomp":
-			booms.append({"kind": "stomp", "pos": Vector2(e["pos"][0], e["pos"][1]), "radius": float(e["range"]), "at": now})
+			booms.append({"kind": "stomp", "pos": Vector2(e["pos"][0], e["floor"]), "radius": float(e["range"]), "at": now})  # pos は床の上
 			_shake(B.SHAKE_STOMP, now)
 		"spawn":
 			booms.append({"kind": "spawn", "pos": Vector2(e["pos"][0], e["pos"][1]), "radius": B.SPAWN_RING, "at": now})
