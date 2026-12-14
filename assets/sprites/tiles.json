@@ -1,0 +1,75 @@
+{
+ "version": 1,
+ "name": "tiles",
+ "scale": 0.5,
+ "animations": {
+  "a1": {
+   "fps": 24.0,
+   "loop": false,
+   "frames": [
+    {
+     "x": 0,
+     "y": 0,
+     "w": 128,
+     "h": 128,
+     "pivot": [
+      0,
+      0
+     ],
+     "marks": []
+    }
+   ]
+  },
+  "a2": {
+   "fps": 24.0,
+   "loop": false,
+   "frames": [
+    {
+     "x": 0,
+     "y": 128,
+     "w": 128,
+     "h": 128,
+     "pivot": [
+      0,
+      0
+     ],
+     "marks": []
+    }
+   ]
+  },
+  "a3": {
+   "fps": 24.0,
+   "loop": false,
+   "frames": [
+    {
+     "x": 0,
+     "y": 256,
+     "w": 128,
+     "h": 128,
+     "pivot": [
+      0,
+      0
+     ],
+     "marks": []
+    }
+   ]
+  },
+  "a4": {
+   "fps": 24.0,
+   "loop": false,
+   "frames": [
+    {
+     "x": 0,
+     "y": 384,
+     "w": 128,
+     "h": 128,
+     "pivot": [
+      0,
+      0
+     ],
+     "marks": []
+    }
+   ]
+  }
+ }
+}

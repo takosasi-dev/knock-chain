@@ -11,13 +11,32 @@ const PALETTE := {
 	"shoe": "#2A2530",
 	"line": "#1A1420",
 	"eye": "#1A1420",
+	"eye_white": "#F6F1E7",
+	"warn": "#FF6A3D",
+	"fuse": "#F4D23C",
+	"light": "#7FC8A9",
+	"heavy": "#A0674B",
+	"shield": "#6F8FD8",
+	"bomb": "#4A4458",
+	"floater": "#C9A7E8",
+	"shooter": "#E89A4C",
+	"horn": "#F6F1E7",
+	"plate": "#D8E2F4",
+	"metal": "#9AA3B5",
+	"wing": "#E8E0F4",
+	"crown": "#F4D23C",
+	"boss_1": "#B8475A",
+	"boss_2": "#3F8F8A",
+	"boss_3": "#5B5FA8",
+	"boss_4": "#8E4FA0",
 }
 
 const C_SOLID := Color("#3B3447")
 const C_SOLID_TOP := Color("#6A5E7E")
+const C_SOLID_LIP := {"a1": Color("#6E5846"), "a2": Color("#64708C"), "a3": Color("#78523F"), "a4": Color("#68588C")}  # 区域ごとの床・段の上の縁
 const C_DOOR_SHUT := Color("#4A4258")
 const C_DOOR_OPEN := Color("#F4D23C")
-# 敵の体の色(形だけ。Phase 5 で Blender の絵にする)
+# 敵の体の色(シートが読めない時の丸と、ボスの体力の帯)
 const C_ENEMY := {
 	"light": Color("#7FC8A9"),
 	"heavy": Color("#A0674B"),
@@ -26,9 +45,6 @@ const C_ENEMY := {
 	"floater": Color("#C9A7E8"),
 	"shooter": Color("#E89A4C"),
 }
-const C_SHIELD_PLATE := Color("#D8E2F4")
-const C_HORN := Color("#F6F1E7")
-const C_FUSE := Color("#F4D23C")
 const C_WARN := Color("#FF6A3D")  # 予兆(構え・点滅)と攻撃の当たり
 const C_BULLET := Color("#FF6A3D")
 const C_BOOM := Color("#FFB347")
@@ -36,13 +52,9 @@ const C_HP := Color("#E8553D")
 const C_HP_EMPTY := Color("#4A4258")
 const C_GRADE := {"S": Color("#F4D23C"), "A": Color("#F29A3C"), "B": Color("#7FC8A9"), "C": Color("#9A93A8")}
 const C_LINE := Color("#1A1420")
-const C_EYE_WHITE := Color("#F6F1E7")
 const C_TEXT := Color("#F6F1E7")
 const C_AIM := [Color("#F6F1E7"), Color("#F4D23C"), Color("#F29A3C"), Color("#E8553D")]  # 弱打・溜め 1・2・3
 const C_BOSS := {"boss_1": Color("#B8475A"), "boss_2": Color("#3F8F8A"), "boss_3": Color("#5B5FA8"), "boss_4": Color("#8E4FA0")}
-const C_BOSS_CROWN := Color("#F4D23C")
-const C_BOSS_METAL := Color("#9AA3B5")  # 区域 2 のボスの筒・区域 3 のボスの盾と兜
-const C_BOSS_WING := Color("#E8E0F4")  # 区域 4 のボスの羽
 const C_SPAWN := Color("#7FC8A9")
 # 画面(タイトル・区域選択・結果・設定・一時停止)
 const C_BG := Color("#1B1820")

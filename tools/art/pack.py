@@ -27,7 +27,7 @@ def pack(thing: Path, out: Path) -> bool:
     anims = meta["animations"]
     cols = max(len(a["frames"]) for a in anims.values())
     sheet = Image.new("RGBA", (cols * w, len(anims) * h), (0, 0, 0, 0))
-    doc = {"version": 1, "name": meta["name"], "scale": SCALE, "animations": {}}
+    doc = {"version": 1, "name": meta["name"], "scale": meta.get("scale", SCALE), "animations": {}}
     ok = True
     all_images = []
     for row, (name, a) in enumerate(anims.items()):

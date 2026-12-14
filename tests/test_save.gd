@@ -82,6 +82,30 @@ func test_records_and_settings_survive_reload() -> bool:
 	return true
 
 
+func test_old_save_without_bgm_fills_default() -> bool:
+	# 0.4.0 までの保存(settings に曲の音量 bgm が無い)は壊れた扱いにせず、曲の音量を既定で埋めて読む
+	clean()
+	var s := store()
+	write(s.path, '{"version": 1, "areas_open": 2, "rooms": {"1-2": {"grade": "A", "best_chain": 4, "best_ticks": 4210}},'
+		+ ' "settings": {"sfx": 0.3, "shake": "half", "flash": false}, "keymap": {}}')
+	s.load_or_new()
+	ok(not s.broken, "古い形は壊れていない")
+	ok(not FileAccess.file_exists(s.broken_path()), "退避しない")
+	eq(s.areas_open(), 2, "区域が残る")
+	ok(absf(float(s.setting("sfx")) - 0.3) < 0.001, "効果音の音量が残る")
+	ok(absf(float(s.setting("bgm")) - float(SaveStore.fresh()["settings"]["bgm"])) < 0.001, "曲の音量は既定")
+	s.set_setting("bgm", 0.0)
+	var r := store()
+	r.load_or_new()
+	eq(float(r.setting("bgm")), 0.0, "曲の音量 0 が残る")
+	write(s.path, '{"version": 1, "areas_open": 1, "rooms": {}, "settings": {"bgm": "大きい"}, "keymap": {}}')
+	var bad := store()
+	bad.load_or_new()
+	ok(bad.broken, "曲の音量が数でない保存は壊れた扱い")
+	clean()
+	return true
+
+
 func test_boss_clear_opens_next_area() -> bool:
 	clean()
 	var s := store()

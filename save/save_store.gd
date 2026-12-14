@@ -17,7 +17,7 @@ func _init(save_path: String = "user://save.json") -> void:
 
 
 static func fresh() -> Dictionary:
-	return {"version": VERSION, "areas_open": 1, "rooms": {}, "settings": {"sfx": 0.8, "shake": "full", "flash": true}, "keymap": {}}
+	return {"version": VERSION, "areas_open": 1, "rooms": {}, "settings": {"sfx": 0.8, "bgm": 0.8, "shake": "full", "flash": true}, "keymap": {}}
 
 
 func broken_path() -> String:
@@ -65,6 +65,8 @@ static func valid(doc: Variant) -> bool:
 			return false
 	var s: Dictionary = doc["settings"]
 	if s.has("sfx") and not (typeof(s["sfx"]) in [TYPE_INT, TYPE_FLOAT]):
+		return false
+	if s.has("bgm") and not (typeof(s["bgm"]) in [TYPE_INT, TYPE_FLOAT]):  # 曲の音量は 0.5.0 で足した(無い古い保存は既定で埋める)
 		return false
 	if s.has("shake") and not str(s["shake"]) in SHAKES:
 		return false

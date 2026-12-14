@@ -245,5 +245,14 @@ const SFX_VOLUME_DB := -6.0
 const SFX_VOICES := 8
 const BGM_VOLUME_DB := -10.0  # 曲の大きさ(曲の WAV は最大 -6 dBFS。効果音より後ろに置く。Phase 4 で足した)
 const CHAIN_PITCH_MAX := 12  # 連鎖の音程を上げる上限(半音)
+const SMASH_PITCH_STEP := 2  # 溜め打ちの音を段ごとに下げる(半音。溜め 1 はそのまま)
+const SFX_JITTER := [0.0, 0.4, -0.3, 0.2, -0.45, 0.3]  # 鳴らすたびに順に足す音程の揺れ(半音。audio/sfx.gd の JITTER の音だけ)
+# 敵とボスのシートの絵(Phase 5。ui/enemy_art.gd)
+const FLY_SPIN_DEG := 540.0  # 飛んでいる敵を回す速さ(度/秒。進む向きの側へ回す)
+const FLY_STREAKS := 3  # 飛んでいる敵の後ろに引く速さの線の数
+const FLY_STREAK_PER_SPEED := 0.035  # 速さの線の長さ = 速さ(px/秒)× これ(下の範囲に収める)
+const FLY_STREAK_LEN := [10.0, 56.0]
+const DOWN_SHRINK := 0.4  # 倒れて消えるまでに縮む割合
+const SOLID_LIP := 6.0  # 床・段の上の縁の太さ(px)
 
 const SMOKE_TIMEOUT_SECONDS := 100.0  # --smoke の打ち切り

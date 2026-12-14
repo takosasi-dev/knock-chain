@@ -240,7 +240,7 @@ def render_thing(name, out_root):
     info = mod.build(sys.modules[__name__])  # → {"size_px", "center_m", "pivot_m", "animations": {動き: {start, end, step, loop, marks}}}
     camera(sc, info["size_px"], info["center_m"])
     pivot = to_px(*info["pivot_m"], info["size_px"], info["center_m"])
-    meta = {"name": name, "size": list(info["size_px"]), "animations": {}}
+    meta = {"name": name, "size": list(info["size_px"]), "scale": info.get("scale", 0.5), "animations": {}}  # scale: 画面に出す倍率(部屋の絵は 1)
     for anim, a in info["animations"].items():
         folder = out_root / name / anim
         folder.mkdir(parents=True, exist_ok=True)

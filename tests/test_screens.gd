@@ -129,6 +129,57 @@ func test_settings_apply_now_and_save() -> bool:
 	return true
 
 
+func test_bgm_volume_row_applies_and_zero_is_silent() -> bool:
+	var m := make_main()
+	m.show_settings("title")
+	var s: Control = m.current
+	ok(s.find_child("set_bgm", true, false) != null, "曲の音量の行がある")
+	var before: float = m.bgm.volume_db()
+	s.step("bgm", -1)
+	ok(absf(m.bgm.volume - 0.7) < 0.001, "曲の音量がすぐ効く")
+	ok(m.bgm.volume_db() < before, "曲が小さくなる")
+	ok(absf(m.sfx.volume - 0.8) < 0.001, "効果音の音量は変わらない")
+	for i in 10:
+		s.step("bgm", -1)
+	eq(m.bgm.volume, 0.0, "0 で止まる")
+	ok(m.bgm.volume_db() <= -80.0, "曲の音量 0 で曲のプレイヤーが無音(%.1f dB)" % m.bgm.volume_db())
+	var again := SaveStore.new(m.save_path)
+	again.load_or_new()
+	eq(float(again.setting("bgm")), 0.0, "曲の音量が保存される")
+	m.free()
+	return true
+
+
+func test_old_save_boots_with_default_bgm_volume() -> bool:
+	# 0.4.0 の形の save.json(曲の音量が無い)で起動すると、既定で埋まって曲の音量が効く
+	DirAccess.make_dir_recursive_absolute(DIR)
+	for f: String in DirAccess.get_files_at(DIR):
+		DirAccess.remove_absolute(DIR.path_join(f))
+	var f := FileAccess.open(DIR.path_join("save.json"), FileAccess.WRITE)
+	f.store_string('{"version": 1, "areas_open": 3, "rooms": {}, "settings": {"sfx": 0.5, "shake": "half", "flash": true}, "keymap": {}}')
+	f.close()
+	var m := Main.new()
+	m.save_path = DIR.path_join("save.json")
+	(Engine.get_main_loop() as SceneTree).root.add_child(m)
+	ok(not m.store.broken, "壊れた扱いにしない")
+	eq(m.store.areas_open(), 3, "記録が残る")
+	var want := float(SaveStore.fresh()["settings"]["bgm"])
+	ok(absf(m.bgm.volume - want) < 0.001, "曲の音量は既定 %.1f" % want)
+	ok(absf(m.sfx.volume - 0.5) < 0.001, "効果音の音量は保存の値")
+	m.free()
+	return true
+
+
+func test_settings_screen_fits() -> bool:
+	# 設定の画面(4 行・案内・戻る)が 720 px の高さと 1280 px の幅に収まる
+	var m := make_main()
+	m.show_settings("title")
+	var need: Vector2 = m.current.box.get_combined_minimum_size()
+	ok(need.y <= B.SCREEN_H and need.x <= B.SCREEN_W, "設定の並びの大きさ %s が画面に収まる" % need)
+	m.free()
+	return true
+
+
 func test_clear_shows_result_and_records() -> bool:
 	var m := make_main()
 	m.play("1-1")

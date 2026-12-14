@@ -14,6 +14,7 @@ const Sprites := preload("res://ui/sprites.gd")
 const Actor := preload("res://ui/actor.gd")
 const Kit := preload("res://ui/kit.gd")
 const Fx := preload("res://ui/fx.gd")
+const EnemyArt := preload("res://ui/enemy_art.gd")
 const Sfx := preload("res://audio/sfx.gd")
 
 signal cleared(info: Dictionary)  # room_clear の event に id を足した物
@@ -34,6 +35,11 @@ var view := Node2D.new()  # 部屋と敵と自分。揺れはこのノードの�
 var top := Node2D.new()  # 字(揺らさない)
 var actor: Actor
 var sheet: Dictionary = {}
+var art := EnemyArt.new()  # 敵とボスのシート
+var bg_sheet: Dictionary = {}  # 区域ごとの奥の背景(art_src/bg.py)
+var tile_sheet: Dictionary = {}  # 区域ごとの床・壁の模様(art_src/tiles.py)
+var draws := 0  # 部屋を描いた回数(窓なしで全部の絵を描かせる tools/draw_probe.gd と --smoke が数える)
+var art_ms := 0.0  # 敵の絵のコマと回りの時計(ms)。ヒットストップの間は進めない(止めの間に飛んでいる敵が回り続けない)
 var hit_mark_frame := 0
 var room_error := ""
 var smoke := false  # 入力の記録(data/replays)のとおりに遊ぶ
@@ -51,6 +57,8 @@ func _ready() -> void:
 	view.draw.connect(_draw_view)
 	top.draw.connect(_draw_top)
 	sheet = Sprites.load_sheet("player")
+	bg_sheet = Sprites.load_sheet("bg")
+	tile_sheet = Sprites.load_sheet("tiles")
 	if not sheet.is_empty():
 		actor = Actor.new()
 		view.add_child(actor)
@@ -83,6 +91,7 @@ func start(id: String, retry: bool = false) -> void:
 		_inputs = Replay.expand(rec.get("inputs", []))
 		_input_pos = 0
 	snap = world.snapshot()
+	queue_redraw()  # 奥の背景は部屋が替わった時だけ描き直す
 
 
 func set_effects(shake: float, flash: bool) -> void:
@@ -147,6 +156,7 @@ func _process(delta: float) -> void:
 			start(room_id)
 	elif not Input.is_action_pressed("restart"):
 		_restart_ms = 0.0
+	advance_art_clock(delta)
 	_update_actor()
 	view.position = fx.offset(clock)
 	view.queue_redraw()
@@ -159,40 +169,34 @@ var _last_clear := {}
 func _on_event(e: Dictionary) -> void:
 	fx.on_event(e, clock)
 	event_seen.emit(e)
+	var s := sound_of(e)
+	if not s.is_empty():
+		sfx.play(s[0], s[1])
+	if e["type"] == "room_clear":
+		_last_clear = e
+
+
+## event に鳴らす音 [名前, 半音]。鳴らさない event は空。連鎖は段ごとに音程を 1 段上げ(FR-11)、溜め打ちは段が上がるほど低く重く。
+static func sound_of(e: Dictionary) -> Array:
 	match e["type"]:
 		"hit":
-			sfx.play("smash" if int(e["level"]) > 0 else "tap")
+			return ["smash", -B.SMASH_PITCH_STEP * (int(e["level"]) - 1)] if int(e["level"]) > 0 else ["tap", 0]
 		"launch":
-			if int(e["chain_index"]) >= 2:  # 連鎖の段ごとに音程を 1 段上げる(FR-11)
-				sfx.play("chain", mini(int(e["chain_index"]) - 2, B.CHAIN_PITCH_MAX))
-		"bounce":
-			sfx.play("bounce")
-		"down":
-			sfx.play("pop")
-		"chain_end":
-			sfx.play("chain_end")
-		"door_open":
-			sfx.play("door")
-		"block":
-			sfx.play("block")
-		"explode", "boss_stomp":
-			sfx.play("boom")
+			return ["chain", mini(int(e["chain_index"]) - 2, B.CHAIN_PITCH_MAX)] if int(e["chain_index"]) >= 2 else []
 		"boss_hit":
-			sfx.play("smash")
+			return ["smash", 0]
 		"boss_down":
-			sfx.play("chain_end")
-		"player_hurt":
-			sfx.play("hurt")
-		"shot":
-			sfx.play("shot")
+			return ["chain_end", 0]
+		"explode", "boss_stomp":
+			return ["boom", 0]
 		"bullet_break":
-			sfx.play("tap")
-		"telegraph":
-			sfx.play("warn")
-		"room_fail":
-			sfx.play("fail")
-		"room_clear":
-			_last_clear = e
+			return ["tap", 0]
+	return [SOUNDS[e["type"]], 0] if SOUNDS.has(e["type"]) else []
+
+
+const SOUNDS := {"bounce": "bounce", "collide": "bonk", "down": "pop", "chain_end": "chain_end", "door_open": "door", "block": "block",
+	"boss_guard": "guard", "player_hurt": "hurt", "shot": "shot", "telegraph": "warn", "spawn": "spawn", "room_fail": "fail",
+	"room_clear": "clear"}
 
 
 func _update_actor() -> void:
@@ -222,22 +226,40 @@ func _update_actor() -> void:
 	_player_anim = anim
 
 
+## 奥の背景(区域ごとの 1 枚。揺らさない: このノード自身に描き、揺れる view の下に敷く)。シートが無ければ何も描かない(画面の地の色)。
+func _draw() -> void:
+	if world == null or bg_sheet.is_empty():
+		return
+	var area := area_key()
+	var frames: SpriteFrames = bg_sheet["frames"]
+	if frames.has_animation(area):
+		draw_texture(frames.get_frame_texture(area, 0), Vector2.ZERO)
+
+
+## 敵の絵の時計を進める。core が止めている間(ヒットストップ)は進めない。
+func advance_art_clock(delta: float) -> void:
+	if int(snap.get("hitstop_left", 0)) == 0:
+		art_ms += delta * 1000.0
+
+
+## 今の部屋の区域の名前(シートの動きの名前 a1〜a4)。
+func area_key() -> String:
+	return "a" + str(world.room["id"]).split("-")[0]
+
+
 func _draw_view() -> void:
 	if world == null:
 		return
+	draws += 1
 	var now := clock
 	for r: Rect2 in RoomStore.solids_of(world.room):
-		view.draw_rect(r, Kit.C_SOLID)
-		view.draw_rect(Rect2(r.position, Vector2(r.size.x, 4)), Kit.C_SOLID_TOP)
+		_draw_solid(r)
 	var door := world.door_rect()
 	view.draw_rect(door, Kit.C_DOOR_OPEN if snap["door"]["open"] else Kit.C_DOOR_SHUT)
 	view.draw_rect(door, Kit.C_LINE, false, 3.0)
 	var lit := fx.flash_ids(now)
 	for e: Dictionary in snap["enemies"]:
-		if Flight.is_boss(e["kind"]):
-			_draw_boss(e, now, int(e["id"]) in lit)
-		else:
-			_draw_enemy(e, now, int(e["id"]) in lit)
+		_draw_enemy(e, now, int(e["id"]) in lit)
 	for bl: Dictionary in snap["bullets"]:
 		var bp := Vector2(bl["pos"][0], bl["pos"][1])
 		view.draw_circle(bp, B.BULLET_R + 2.0, Kit.C_LINE)
@@ -267,67 +289,67 @@ func _draw_view() -> void:
 		view.draw_colored_polygon(PackedVector2Array([tip + d * 16.0, tip + side, tip - side]), col)
 
 
-## 形だけの敵(Phase 5 で Blender の絵にする)。種類ごとに色と飾り。予兆の間は「!」と輪(爆発する敵は点滅)。
-## 倒れたら目を回して縮み、消える。
+## 床・壁・段(solids): 区域の模様のシートを左上から並べ(端は切る)、上の縁と輪郭を描く。シートが無ければ平らな色。
+func _draw_solid(r: Rect2) -> void:
+	var area := area_key()
+	var frames: SpriteFrames = tile_sheet["frames"] if not tile_sheet.is_empty() else null
+	if frames == null or not frames.has_animation(area):
+		view.draw_rect(r, Kit.C_SOLID)
+	else:
+		var at := frames.get_frame_texture(area, 0) as AtlasTexture
+		var k := float(tile_sheet["scale"])
+		var step := at.region.size * k  # 画面での 1 枚の大きさ
+		var y := 0.0
+		while y < r.size.y:
+			var x := 0.0
+			var h := minf(step.y, r.size.y - y)
+			while x < r.size.x:
+				var w := minf(step.x, r.size.x - x)
+				view.draw_texture_rect_region(at.atlas, Rect2(r.position + Vector2(x, y), Vector2(w, h)),
+					Rect2(at.region.position, Vector2(w, h) / k))
+				x += step.x
+			y += step.y
+	view.draw_rect(Rect2(r.position, Vector2(r.size.x, B.SOLID_LIP)), Kit.C_SOLID_LIP.get(area, Kit.C_SOLID_TOP))
+	view.draw_rect(r, Kit.C_LINE, false, 2.0)
+
+
+## 敵とボス: シートの絵(ui/enemy_art.gd)。シートが読めない種類は色の丸だけ。倒れたら目を回して薄れ、縮んで消える。
 func _draw_enemy(e: Dictionary, now: int, lit: bool) -> void:
 	var c := Vector2(e["pos"][0], e["pos"][1])
 	var r: float = e["r"]
 	var a := 1.0
-	var kind: String = e["kind"]
-	var f: int = e["facing"]
+	var shrink := 0.0
 	if e["state"] == "down":
 		var t := fx.down_t(int(e["id"]), now)
 		if t < 0.0 or t >= 1.0:
 			return
 		a = 1.0 - t
-		r *= 1.0 - 0.4 * t
-	var line := Color(Kit.C_LINE, a)
-	var body := Color(Kit.C_ENEMY[kind], a)
-	var windup: bool = e["act"] == "windup" and e["state"] == "stand"
-	if kind == "bomb" and windup and (int(e["act_left"]) / 6) % 2 == 0:  # 点滅(予兆)
-		body = Color(Kit.C_WARN, a)
-	match kind:  # 体の後ろの飾り
-		"heavy":
-			for k: int in [-1, 1]:
-				var base := c + Vector2(k * r * 0.5, -r * 0.8)
-				view.draw_colored_polygon(PackedVector2Array([base + Vector2(-8, 4), base + Vector2(8, 4), base + Vector2(k * 6, -18)]), Color(Kit.C_HORN, a))
-		"floater":
-			for k: int in [-1, 1]:
-				view.draw_circle(c + Vector2(k * r * 1.05, -r * 0.3 + sin(now * 0.02) * 4.0), r * 0.42, Color(Kit.C_EYE_WHITE, a * 0.8))
-		"shooter":
-			view.draw_rect(Rect2(c + Vector2(f * r * 0.6 - (0.0 if f > 0 else r * 0.9), -6), Vector2(r * 0.9, 12)), line)
-		"bomb":
-			view.draw_line(c + Vector2(0, -r), c + Vector2(6, -r - 12), line, 3.0)
-			view.draw_circle(c + Vector2(6, -r - 14), 4.0, Color(Kit.C_FUSE, a))
-	view.draw_circle(c, r + 3.0, line)
-	view.draw_circle(c, r, body)
-	if kind == "shield":  # 盾(前)
-		view.draw_rect(Rect2(c + Vector2(f * (r - 2.0) - (0.0 if f > 0 else 12.0), -r * 1.0), Vector2(12, r * 2.0)), Color(Kit.C_SHIELD_PLATE, a))
-		view.draw_rect(Rect2(c + Vector2(f * (r - 2.0) - (0.0 if f > 0 else 12.0), -r * 1.0), Vector2(12, r * 2.0)), line, false, 3.0)
-	_draw_eyes(c, r, f, e["state"], a, now)
-	if lit:  # 白く光る 1 コマ(光を切ったら fx が空を返す。INV-7)
+		shrink = t
+		r *= 1.0 - B.DOWN_SHRINK * t
+	if not art.draw(view, e, int(art_ms), a, shrink):
+		var kind: String = e["kind"]
+		view.draw_circle(c, r + 3.0, Color(Kit.C_LINE, a))
+		view.draw_circle(c, r, Color(Kit.C_BOSS[kind] if Flight.is_boss(kind) else Kit.C_ENEMY[kind], a))
+	_draw_enemy_marks(e, c, r, lit)
+
+
+## 絵の上に重ねる物: 白く光る 1 コマ(光を切ったら fx が空を返す。INV-7)・予兆の「!」と輪(FR-17)・攻撃の当たりが出ている間の予兆の色の印。
+func _draw_enemy_marks(e: Dictionary, c: Vector2, r: float, lit: bool) -> void:
+	if lit:
 		view.draw_circle(c, r + 3.0, Color(1, 1, 1, 0.9))
-	if windup:
+	if e["state"] != "stand":
+		return
+	if e["act"] == "windup":
 		_draw_telegraph(c, r, int(e["act_left"]))
-	elif e["act"] == "attack" and e["state"] == "stand":  # 攻撃の当たりが出ている間
-		if kind == "light":
-			var fist := c + Vector2(f * float(B.LIGHT_PUNCH[0]), 0)
+	elif Flight.is_boss(e["kind"]):
+		if e["act"] in ["attack", "drop"]:  # 突進・落下の間は体が痛い
+			view.draw_arc(c, r + 10.0, 0.0, TAU, 48, Kit.C_WARN, 6.0)
+	elif e["act"] == "attack":
+		if e["kind"] == "light":
+			var fist := c + Vector2(int(e["facing"]) * float(B.LIGHT_PUNCH[0]), 0)
 			view.draw_circle(fist, float(B.LIGHT_PUNCH[1]) * 0.5, Kit.C_WARN)
 		else:
 			view.draw_arc(c, r + 6.0, 0.0, TAU, 32, Kit.C_WARN, 4.0)
-
-
-func _draw_eyes(c: Vector2, r: float, f: int, state: String, a: float, now: int) -> void:
-	for k: int in [-1, 1]:
-		var eye := c + Vector2(f * r * 0.35 + k * r * 0.28, -r * 0.2)
-		if state == "down":
-			view.draw_arc(eye, r * 0.16, now * 0.02, now * 0.02 + 4.5, 10, Color(Kit.C_LINE, a), 2.0)
-		elif state == "fly":
-			view.draw_line(eye - Vector2(5, 5), eye + Vector2(5, 5), Kit.C_LINE, 3.0)
-			view.draw_line(eye - Vector2(5, -5), eye + Vector2(5, -5), Kit.C_LINE, 3.0)
-		else:
-			view.draw_circle(eye, r * 0.18, Kit.C_EYE_WHITE)
-			view.draw_circle(eye + Vector2(f * 2.5, 0), r * 0.09, Kit.C_LINE)
 
 
 ## 予兆(FR-17): 頭の上の「!」と、縮んでいく輪。
@@ -336,93 +358,6 @@ func _draw_telegraph(c: Vector2, r: float, left: int) -> void:
 	view.draw_arc(c, r + 8.0 + 18.0 * clampf(k, 0.0, 1.0), 0.0, TAU, 32, Kit.C_WARN, 3.0)
 	view.draw_string_outline(Kit.font(800), c + Vector2(-8, -r - 14), S.TELEGRAPH, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, 6, Kit.C_LINE)
 	view.draw_string(Kit.font(800), c + Vector2(-8, -r - 14), S.TELEGRAPH, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Kit.C_WARN)
-
-
-## ボス(形だけ。Phase 5 で Blender の絵にする): 大きな丸い体に、区域ごとの飾り(冠・筒・兜と盾・羽)。
-## 構え(予兆)でしゃがむ、突進と落下は体の輪。盾は向いている側に出す(盾の側から当てても削れない)。
-func _draw_boss(e: Dictionary, now: int, lit: bool) -> void:
-	var kind: String = e["kind"]
-	if kind == "boss_1":
-		_draw_boss_1(e, now, lit)
-		return
-	var c := Vector2(e["pos"][0], e["pos"][1])
-	var r: float = e["r"]
-	var a := 1.0
-	if e["state"] == "down":
-		var t := fx.down_t(int(e["id"]), now)
-		if t < 0.0 or t >= 1.0:
-			return
-		a = 1.0 - t
-	var f: int = e["facing"]
-	var windup: bool = e["act"] == "windup"
-	var squash := 0.85 if windup else 1.0
-	var cc := c + Vector2(0, r * (1.0 - squash))
-	var line := Color(Kit.C_LINE, a)
-	match kind:  # 体の後ろの飾り
-		"boss_2":  # 頭の上の筒(扇撃ち)
-			var base := cc + Vector2(0, -r * squash * 0.8)
-			var tip := base + Vector2(f * r * 0.55, -r * 0.55)
-			view.draw_line(base, tip, line, r * 0.42 + 6.0)
-			view.draw_line(base, tip, Color(Kit.C_BOSS_METAL, a), r * 0.42)
-		"boss_4":  # 両脇の羽(宙に浮く)
-			var flap := sin(now * 0.012) * r * 0.25
-			for k: int in [-1, 1]:
-				var wing := PackedVector2Array([cc + Vector2(k * r * 0.7, -r * 0.2), cc + Vector2(k * r * 1.7, -r * 0.9 + flap),
-					cc + Vector2(k * r * 1.5, r * 0.1 + flap * 0.5)])
-				view.draw_colored_polygon(wing, Color(Kit.C_BOSS_WING, a))
-				view.draw_polyline(wing + PackedVector2Array([wing[0]]), line, 3.0)
-	view.draw_set_transform(cc, 0.0, Vector2(1.0, squash))
-	view.draw_circle(Vector2.ZERO, r + 4.0, line)
-	view.draw_circle(Vector2.ZERO, r, Color(Kit.C_BOSS[kind], a))
-	view.draw_circle(Vector2(0, r * 0.35), r * 0.55, Color(Kit.C_EYE_WHITE, a * 0.25))
-	if kind == "boss_3":  # 兜
-		view.draw_arc(Vector2.ZERO, r * 0.92, PI * 1.08, PI * 1.92, 24, Color(Kit.C_BOSS_METAL, a), r * 0.3)
-	if lit:
-		view.draw_circle(Vector2.ZERO, r + 4.0, Color(1, 1, 1, 0.9))
-	view.draw_set_transform(Vector2.ZERO)
-	_draw_eyes(cc + Vector2(0, -r * 0.1), r * 0.7, f, e["state"], a, now)
-	if kind == "boss_3":  # 前の大きな盾
-		var plate := Rect2(cc + Vector2(f * (r - 4.0) - (0.0 if f > 0 else 18.0), -r * 1.1), Vector2(18, r * 2.2))
-		view.draw_rect(plate, Color(Kit.C_SHIELD_PLATE, a))
-		view.draw_rect(plate, line, false, 4.0)
-	if windup:
-		_draw_telegraph(cc, r, int(e["act_left"]))
-	elif e["act"] in ["attack", "drop"]:
-		view.draw_arc(cc, r + 10.0, 0.0, TAU, 48, Kit.C_WARN, 6.0)
-
-
-## 区域 1 のボス(Phase 3 の形): 大きな丸い体に冠。
-func _draw_boss_1(e: Dictionary, now: int, lit: bool) -> void:
-	var c := Vector2(e["pos"][0], e["pos"][1])
-	var r: float = e["r"]
-	var a := 1.0
-	if e["state"] == "down":
-		var t := fx.down_t(int(e["id"]), now)
-		if t < 0.0 or t >= 1.0:
-			return
-		a = 1.0 - t
-	var f: int = e["facing"]
-	var windup: bool = e["act"] == "windup"
-	var squash := 0.85 if windup else 1.0  # 構えでしゃがむ
-	var body := Rect2(c.x - r, c.y + r - 2.0 * r * squash, 2.0 * r, 2.0 * r * squash)
-	var cc := body.get_center()
-	var crown := PackedVector2Array([cc + Vector2(-r * 0.6, -r * squash * 0.8), cc + Vector2(-r * 0.45, -r * squash * 1.25),
-		cc + Vector2(-r * 0.15, -r * squash * 0.95), cc + Vector2(0, -r * squash * 1.35), cc + Vector2(r * 0.15, -r * squash * 0.95),
-		cc + Vector2(r * 0.45, -r * squash * 1.25), cc + Vector2(r * 0.6, -r * squash * 0.8)])
-	view.draw_colored_polygon(crown, Color(Kit.C_BOSS_CROWN, a))
-	view.draw_polyline(crown, Color(Kit.C_LINE, a), 3.0)
-	view.draw_set_transform(cc, 0.0, Vector2(1.0, squash))
-	view.draw_circle(Vector2.ZERO, r + 4.0, Color(Kit.C_LINE, a))
-	view.draw_circle(Vector2.ZERO, r, Color(Kit.C_BOSS["boss_1"], a))
-	view.draw_circle(Vector2(0, r * 0.35), r * 0.55, Color(Kit.C_EYE_WHITE, a * 0.25))  # お腹
-	if lit:
-		view.draw_circle(Vector2.ZERO, r + 4.0, Color(1, 1, 1, 0.9))
-	view.draw_set_transform(Vector2.ZERO)
-	_draw_eyes(cc + Vector2(0, -r * 0.1), r * 0.7, f, e["state"], a, now)
-	if windup:
-		_draw_telegraph(cc, r, int(e["act_left"]))
-	elif e["act"] == "attack":
-		view.draw_arc(cc, r + 10.0, 0.0, TAU, 48, Kit.C_WARN, 6.0)
 
 
 func _draw_top() -> void:

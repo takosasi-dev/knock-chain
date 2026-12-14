@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GODOT = os.environ.get("GODOT", "godot")
 BLENDER = os.environ.get("BLENDER", "blender")
 EXE = ROOT / "build" / "KnockChain.exe"
-BGM = [ROOT / "assets" / "bgm" / f"area{n}.wav" for n in range(1, 5)]  # tools/gen_bgm.py が作る(git に入れない)
+BGM = [ROOT / "assets" / "bgm" / f"{t}.wav" for t in ("title", "area1", "area2", "area3", "area4")]  # tools/gen_bgm.py が作る(git に入れない)
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
