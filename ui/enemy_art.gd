@@ -10,6 +10,11 @@ const STATES := ["stand", "float", "fly", "down"]
 const HURTS_BODY := ["attack", "drop"]  # ボスの体が痛い act(突進・落下)。この間は被弾の姿より攻撃の絵(room_view の輪と同じ act)
 const ACTS := ["", "walk", "windup", "attack", "rest", "hover", "jump", "drop", "low", "rise"]  # core が使う act の全部(テストが見る)
 
+# 色が入れ替わって点滅する動き(爆発する敵の構え: 予兆の色 2 コマ・普段の色 2 コマ)は、シートの 12 コマ/秒(1 秒に 3 回)より遅く流す。
+# 光に弱い人のために 1 秒に 3 回から離す(0.5.2。8 コマ/秒で 1 秒に 2 回。構えは 0.7 秒あるので予兆の色は必ず出る)
+const BLINKS := {"bomb": "windup"}
+const BLINK_FPS := 8.0
+
 var sheets := {}  # 種類 → シート(Sprites.load_sheet)
 
 
@@ -65,7 +70,8 @@ static func windup_attack(kind: String, attack: String) -> String:
 func frame_of(kind: String, anim: String, now: int, id: int) -> int:
 	var frames: SpriteFrames = sheets[kind]["frames"]
 	var n := frames.get_frame_count(anim)
-	return int(float(now + id * 137) * frames.get_animation_speed(anim) / 1000.0) % n
+	var fps := BLINK_FPS if BLINKS.get(kind, "") == anim else frames.get_animation_speed(anim)
+	return int(float(now + id * 137) * fps / 1000.0) % n
 
 
 ## 回す角度(ラジアン)。飛んでいる間だけ、横の速さの向きへ回る。

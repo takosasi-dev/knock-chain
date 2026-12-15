@@ -17,6 +17,7 @@ var booms: Array = []  # 輪 {kind: boom|stomp|spawn, pos: Vector2, radius, at}
 var boss_down_at := -1  # ボスを倒した ms
 var fail := {}  # 失敗 {reason, at}
 var _shake_at := -100000
+var _flash_at := -100000  # 今の白い光が始まった ms
 var _shake_amp := 0.0
 var _count := 0
 
@@ -81,8 +82,15 @@ func on_chain_count(count: int, now: int) -> void:
 	_count = count
 
 
+## 白く光らせる。画面全体で、光り始めは FLASH_MIN_GAP_MS より詰めない(連鎖で続けて当たっても 1 秒に 2 回まで)。
+## 今の光の間(FLASH_MS)に来た物は同じ 1 回の光に入れる(同じ時刻に光り始める)。
 func _flash(id: int, now: int) -> void:
-	if flash_on:
+	if not flash_on:
+		return
+	if now - _flash_at < B.FLASH_MS:
+		flashes[id] = _flash_at
+	elif now - _flash_at >= B.FLASH_MIN_GAP_MS:
+		_flash_at = now
 		flashes[id] = now
 
 

@@ -124,3 +124,73 @@ func test_main_scene_script_loads() -> bool:
 	var script := load("res://ui/main.gd") as Script
 	ok(script != null and script.can_instantiate(), "ui/main.gd を読める(構文エラーが無い)")
 	return true
+
+
+func test_invuln_blink_is_slow_and_soft() -> bool:
+	# 無敵の間の点滅は、光に弱い人のために 1 秒に 3 回(薄い→普通の 1 往復を 1 回)より遅く、濃さの差も小さく(0.5.2。前は 1 秒に 10 回・0.35 と 0.7)
+	var RoomView := load("res://ui/room_view.gd")
+	eq(RoomView.invuln_alpha(0), 1.0, "無敵でなければそのまま")
+	var changes := 0
+	var prev: float = RoomView.invuln_alpha(B.HURT_INVULN)
+	for inv in range(B.HURT_INVULN, 0, -1):
+		var a: float = RoomView.invuln_alpha(inv)
+		ok(a >= 0.4 and a <= 0.75, "無敵の間の濃さ %.2f" % a)
+		if a != prev:
+			changes += 1
+		prev = a
+	var per_second := changes / 2.0 / (float(B.HURT_INVULN) / B.TICK_HZ)  # 2 回変わって 1 往復
+	ok(per_second < 3.0, "1 秒に %.1f 往復" % per_second)
+	ok(absf(B.HURT_BLINK_ALPHA[1] - B.HURT_BLINK_ALPHA[0]) <= 0.25, "薄い・普通の差")
+	return true
+
+
+func test_white_flashes_at_most_three_a_second() -> bool:
+	# 白い光は画面全体で 1 秒に 2 回まで(0.5.2。窓で見たら連鎖で 1 秒に 5〜6 回光っていた)。同じ時に当たった物は一緒に光る
+	var fx := Fx.new()
+	var starts: Array = []
+	for ms in range(0, 3000, 40):  # 40 ms ごとに別の敵へ当たり続ける
+		fx.on_event({"type": "collide", "a": 0, "b": ms}, ms)
+		var lit := fx.flash_ids(ms)
+		if not lit.is_empty() and (starts.is_empty() or ms - int(starts[-1]) >= B.FLASH_MS):
+			starts.append(fx.flashes[lit[0]])
+	for i in range(2, starts.size()):
+		ok(int(starts[i]) - int(starts[i - 2]) >= 1000, "1 秒の間に 3 回目の光: %s" % [starts.slice(i - 2, i + 1)])
+	ok(starts.size() >= 5, "光ることは光る: %d 回" % starts.size())
+	var two := Fx.new()
+	two.on_event({"type": "collide", "a": 1, "b": 2}, 0)
+	two.on_event({"type": "hit", "target": 3, "level": 0}, 30)
+	eq(two.flash_ids(40).size(), 2, "光っている間に来た物は同じ 1 回に入る")
+	return true
+
+
+func test_chain_popup_clears_boss_down_message() -> bool:
+	# ボスを倒した表示と連鎖の合計の大きな表示が同時に出ても字が重ならない(0.5.2。窓で見たら重なって読めなかった)
+	var RoomView := load("res://ui/room_view.gd")
+	var font := load("res://assets/fonts/NotoSansJP-Subset.ttf") as Font
+	for t: float in [0.0, 0.1, 0.5, 1.0]:
+		var pop := 1.0 + 0.35 * maxf(0.0, 1.0 - t * 6.0)
+		var top: float = RoomView.popup_y(t, true) - font.get_ascent(int(72 * pop))  # 大きな字の上の端
+		ok(top > RoomView.BOSS_DOWN_Y + font.get_descent(60), "t=%.1f: 大きな字の上 %.0f がボスを倒した表示の下 %.0f より下" % [t, top, RoomView.BOSS_DOWN_Y + font.get_descent(60)])
+	eq(RoomView.popup_y(0.0, false), 250.0, "ボスを倒していなければ今までの位置")
+	return true
+
+
+func test_bomb_windup_blinks_under_three_a_second() -> bool:
+	# 爆発する敵の構えは予兆の色と普段の色の入れ替わり。1 秒に 3 回ちょうどだった(12 コマ/秒・4 コマ)のを 2 回へ(0.5.2)
+	var EnemyArt := load("res://ui/enemy_art.gd")
+	var art = EnemyArt.new()
+	if not art.sheets.has("bomb"):
+		ok(false, "爆発する敵のシートが読めない")
+		return true
+	var n: int = (art.sheets["bomb"]["frames"] as SpriteFrames).get_frame_count("windup")
+	var changes := 0
+	var prev: int = art.frame_of("bomb", "windup", 0, 0)
+	for ms in range(1, 10001):  # 10 秒
+		var f: int = art.frame_of("bomb", "windup", ms, 0)
+		if (f < n / 2) != (prev < n / 2):  # 前半が予兆の色・後半が普段の色
+			changes += 1
+		prev = f
+	var per_second := changes / 2.0 / 10.0
+	ok(per_second <= 2.5, "1 秒に %.1f 回" % per_second)
+	ok(per_second >= 1.0, "点滅はする(予兆): 1 秒に %.1f 回" % per_second)
+	return true

@@ -56,8 +56,9 @@ func test_auto_pause_on_focus_out_and_pad_unplug() -> bool:
 	m.play("1-1")
 	m.room._process(0.1)
 	var t0: int = m.room.world.tick
-	m.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	m.get_tree().root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)  # 本物の窓と同じ届き方(木の上から順に。直に notification を呼ぶと見逃す)
 	eq(m.screen, "pause", "窓のフォーカスが外れたら止まる")
+	ok(m.current != null and m.current.is_inside_tree(), "一時停止の画面が木に入っている(通知の途中で add_child が失敗しない)")
 	ok(m.room.paused, "部屋が止まる")
 	var c0: int = m.room.clock
 	m.room._process(0.5)
@@ -81,7 +82,7 @@ func test_auto_pause_on_focus_out_and_pad_unplug() -> bool:
 	m.get_viewport().push_input(esc)
 	eq(m.screen, "room", "もう一度 Esc でつづける")
 	m.show_title()
-	m.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	m.get_tree().root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)  # 本物の窓と同じ届き方(木の上から順に。直に notification を呼ぶと見逃す)
 	eq(m.screen, "title", "部屋の外では止めない")
 	m.free()
 	return true
@@ -224,5 +225,21 @@ func test_last_boss_does_not_open_a_missing_area() -> bool:
 	m._on_cleared({"id": "3-9", "grade": "A", "max_chain": 2, "hurt": 0, "ticks": 3000})
 	var t3: Array = m.current.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text)
 	ok(S.RESULT_AREA_OPEN in t3 or m.store.areas_open() == 4, "区域 3 のボスで区域 4(開いていれば出さない)")
+	m.free()
+	return true
+
+
+func test_master_has_one_limiter() -> bool:
+	# 効果音が重なっても割れない: Master に上限 -1 dB の limiter が 1 つだけ(0.5.2。窓で録った音が 0 dBFS に張り付いた)
+	var m := make_main()
+	m.free()
+	m = make_main()  # 2 回作っても 1 つ
+	var n := 0
+	for i in AudioServer.get_bus_effect_count(0):
+		var e := AudioServer.get_bus_effect(0, i)
+		if e is AudioEffectHardLimiter:
+			n += 1
+			ok((e as AudioEffectHardLimiter).ceiling_db <= -0.5, "上限 %.1f dB" % (e as AudioEffectHardLimiter).ceiling_db)
+	eq(n, 1, "limiter は 1 つ")
 	m.free()
 	return true

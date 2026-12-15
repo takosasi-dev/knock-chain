@@ -94,6 +94,16 @@ static func register_inputs() -> void:
 				InputMap.action_add_event(action, pad)
 
 
+## 混ぜた音の出口(Master)に、上限 MASTER_CEILING_DB の limiter を 1 つだけ置く(効果音が重なっても割れない)。
+static func add_master_limiter() -> void:
+	for i in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, i) is AudioEffectHardLimiter:
+			return
+	var lim := AudioEffectHardLimiter.new()
+	lim.ceiling_db = B.MASTER_CEILING_DB
+	AudioServer.add_bus_effect(0, lim)
+
+
 ## --room=1-5: その部屋から始める(確かめる時用)。無い部屋・指定なしは -1(タイトルから)。
 static func first_room_of(args: Array, ids: Array) -> int:
 	for a: String in args:
@@ -117,6 +127,7 @@ func _ready() -> void:
 			DirAccess.remove_absolute("user://smoke".path_join(f))
 	store = SaveStore.new(save_path)
 	store.load_or_new()
+	add_master_limiter()
 	sfx = Sfx.new()
 	add_child(sfx)
 	bgm = Bgm.new()

@@ -237,14 +237,29 @@ func _update_actor() -> void:
 			actor.show_anim("jump", face, jump_frame(float(p["vel"][1])), true)
 		_:
 			actor.show_anim(anim, face)
-	var inv: int = p["invuln"]  # 無敵の間は点滅(薄い・普通をくり返す)
-	actor.modulate.a = 0.35 if inv > 0 and (inv / B.HURT_BLINK_TICKS) % 2 == 1 else (0.7 if inv > 0 else 1.0)
+	actor.modulate.a = invuln_alpha(int(p["invuln"]))
 	_player_anim = anim
+
+
+## 無敵の残り tick から自分の濃さ: 無敵でなければ 1、無敵の間は薄い・普通を HURT_BLINK_TICKS ずつくり返す(当たった直後が薄い)。
+static func invuln_alpha(inv: int) -> float:
+	if inv <= 0:
+		return 1.0
+	return B.HURT_BLINK_ALPHA[((B.HURT_INVULN - inv) / B.HURT_BLINK_TICKS) % 2]
 
 
 ## 跳ぶの絵のコマ: 上がっている間(上向きの速さ)は 0、落ちている間は 1。
 static func jump_frame(vel_y: float) -> int:
 	return 0 if vel_y < 0.0 else 1
+
+
+## 連鎖の合計の大きな表示の字の下の線(y)。ボスを倒した後(倒した表示は y = BOSS_DOWN_Y)はその下へずらす(0.5.2。窓で見たら 2 つの字が重なっていた)。
+static func popup_y(t: float, under_boss_down: bool) -> float:
+	return 250.0 - 30.0 * t + (POPUP_BELOW_BOSS_DOWN if under_boss_down else 0.0)
+
+
+const BOSS_DOWN_Y := 200.0  # ボスを倒した表示の字の下の線
+const POPUP_BELOW_BOSS_DOWN := 110.0
 
 
 ## 奥の背景(区域ごとの 1 枚。揺らさない: このノード自身に描き、揺れる view の下に敷く)。シートが無ければ何も描かない(画面の地の色)。
@@ -434,8 +449,8 @@ func _draw_top() -> void:
 	var bt := fx.boss_down_t(now)
 	if bt >= 0.0 and boss_name != "":
 		var msg := S.BOSS_DOWN % boss_name
-		top.draw_string_outline(font, Vector2(0, 200), msg, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 60, 12, Kit.C_LINE)
-		top.draw_string(font, Vector2(0, 200), msg, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 60, Kit.C_DOOR_OPEN)
+		top.draw_string_outline(font, Vector2(0, BOSS_DOWN_Y), msg, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 60, 12, Kit.C_LINE)
+		top.draw_string(font, Vector2(0, BOSS_DOWN_Y), msg, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, 60, Kit.C_DOOR_OPEN)
 	var count: int = snap["chain"]["count"]
 	if snap["chain"]["active"] and count > 0:
 		var size := int(32 * fx.bump(now))
@@ -445,7 +460,7 @@ func _draw_top() -> void:
 	if t >= 0.0:  # 連鎖の合計を 1 回だけ大きく出す(FR-12・D-12)
 		var fade := 1.0 if t < 0.7 else 1.0 - (t - 0.7) / 0.3
 		var pop := 1.0 + 0.35 * maxf(0.0, 1.0 - t * 6.0)
-		var y := 250.0 - 30.0 * t
+		var y := popup_y(t, fx.boss_down_at >= 0 and boss_name != "")  # 倒した後は下のまま(倒した表示が消えても途中で跳ばない)
 		var big := int(72 * pop)
 		var text := S.POPUP % int(fx.popup["count"])
 		top.draw_string_outline(font, Vector2(0, y), text, HORIZONTAL_ALIGNMENT_CENTER, B.SCREEN_W, big, 12, Color(Kit.C_LINE, fade))

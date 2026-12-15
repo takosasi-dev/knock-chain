@@ -31,6 +31,8 @@ const METHODS := {
 	"Time": ["get_ticks_usec", "get_ticks_msec"],
 	"AudioStreamPlayer": ["play", "stop", "is_playing"],
 	"AudioStream": ["get_length"],
+	"AudioServer": ["add_bus_effect", "get_bus_effect_count", "get_bus_effect"],
+	"AudioEffectHardLimiter": ["set_ceiling_db", "get_ceiling_db"],
 	"ResourceLoader": ["exists"],
 	"DirAccess": ["get_files_at", "get_directories_at", "rename_absolute", "remove_absolute", "make_dir_recursive_absolute"],
 	"Engine": ["get_process_frames"],
