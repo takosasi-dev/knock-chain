@@ -253,6 +253,9 @@ const FLY_STREAKS := 3  # 飛んでいる敵の後ろに引く速さの線の数
 const FLY_STREAK_PER_SPEED := 0.035  # 速さの線の長さ = 速さ(px/秒)× これ(下の範囲に収める)
 const FLY_STREAK_LEN := [10.0, 56.0]
 const DOWN_SHRINK := 0.4  # 倒れて消えるまでに縮む割合
+const BOSS_HURT_MS := 320  # ボスが被弾の姿(目をつぶってのけぞる)でいる長さ。白い光の設定に関わらず出す(0.5.1)
 const SOLID_LIP := 6.0  # 床・段の上の縁の太さ(px)
+const BULLET_SPIN_DEG := 360.0  # 弾の絵(とげの玉)を回す速さ(度/秒。0.5.1。当たりは円のまま)
+const GUARD_MARK_MS := 360  # 跳ね返した・盾で受けた時の小さな盾の印を出す長さ(0.5.1。白い光の設定に関わらず出す)
 
 const SMOKE_TIMEOUT_SECONDS := 100.0  # --smoke の打ち切り

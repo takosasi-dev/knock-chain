@@ -1,5 +1,5 @@
 # 敵とボスのシートの絵(Phase 5。Blender の台本 art_src/enemy_*.py・boss_*.py): core の状態(state・act)から動きを選び、足元の点(= 体の円の中心)で描く。
-# 飛んでいる敵は進む向きへ回し、後ろへ速さの線を引く(立っている敵と輪郭と動きで見分ける)。倒れた敵は薄れて縮む。
+# 飛んでいる敵は進む向きへ回し、後ろへ速さの線を引く(白い光を切ったら線は引かない)。倒れた敵は薄れて縮む。
 # 描くだけで、位置・速さ・状態は snapshot の値(INV-2)。当たりの大きさは core の r で、絵は台本で当たりに合わせてある(INV-5)。
 extends RefCounted
 
@@ -7,6 +7,7 @@ const B := preload("res://core/balance.gd")
 const Sprites := preload("res://ui/sprites.gd")
 const KINDS := ["light", "heavy", "shield", "bomb", "floater", "shooter", "boss_1", "boss_2", "boss_3", "boss_4"]
 const STATES := ["stand", "float", "fly", "down"]
+const HURTS_BODY := ["attack", "drop"]  # ボスの体が痛い act(突進・落下)。この間は被弾の姿より攻撃の絵(room_view の輪と同じ act)
 const ACTS := ["", "walk", "windup", "attack", "rest", "hover", "jump", "drop", "low", "rise"]  # core が使う act の全部(テストが見る)
 
 var sheets := {}  # 種類 → シート(Sprites.load_sheet)
@@ -39,12 +40,25 @@ static func wanted(state: String, act: String) -> String:
 
 
 ## そのシートにある動き(無い物は待機。盾・浮遊は構えも攻撃も無い)。シートが無ければ ""。
-func anim_of(kind: String, state: String, act: String) -> String:
+## hurt はボスが被弾した直後(fx.hurt)。被弾の姿は倒れた・構え(予兆)・体が痛い間(突進・落下の act)より後回し(危ない絵は隠さない)。
+## attack はボスが構えている攻撃(room_view が snapshot に足す)。ボスの構えは攻撃ごとの絵 windup_<攻撃>。
+func anim_of(kind: String, state: String, act: String, hurt: bool = false, attack: String = "") -> String:
 	if not sheets.has(kind):
 		return ""
 	var frames: SpriteFrames = sheets[kind]["frames"]
 	var want := wanted(state, act)
+	if want == "windup" and B.BOSS.has(kind):
+		want = "windup_" + windup_attack(kind, attack)
+	var danger := state == "stand" and act in HURTS_BODY
+	if hurt and not danger and want != "down" and not want.begins_with("windup") and frames.has_animation("hurt"):
+		return "hurt"
 	return want if frames.has_animation(want) else "idle"
+
+
+## ボスの構えの絵に使う攻撃: pattern にある攻撃ならそれ、知らない・空なら pattern の最初(窓なしの試しの偽の敵など)。
+static func windup_attack(kind: String, attack: String) -> String:
+	var pattern: Array = B.BOSS[kind]["pattern"]
+	return attack if attack in pattern else str(pattern[0])
 
 
 ## 繰り返しのコマ。id でずらして、同じ種類が並んでも揃って動かない。
@@ -63,15 +77,16 @@ static func spin_of(e: Dictionary, now: int) -> float:
 
 
 ## e(snapshot の敵 1 つ)を描く。シートが無ければ偽(呼ぶ側が形だけの絵で描く)。alpha・shrink は倒れて消える間の薄さと縮み。
-func draw(canvas: CanvasItem, e: Dictionary, now: int, alpha: float, shrink: float) -> bool:
+## flash_on は設定の白い光。切っていれば速さの線(白い線が出ては消える)も引かない。hurt はボスの被弾の姿(anim_of)。
+func draw(canvas: CanvasItem, e: Dictionary, now: int, alpha: float, shrink: float, flash_on: bool = true, hurt: bool = false) -> bool:
 	var kind: String = e["kind"]
-	var anim := anim_of(kind, e["state"], e["act"])
+	var anim := anim_of(kind, e["state"], e["act"], hurt, str(e.get("attack", "")))
 	if anim == "":
 		return false
 	var s: Dictionary = sheets[kind]
 	var c := Vector2(e["pos"][0], e["pos"][1])
-	if e["state"] == "fly":
-		_streaks(canvas, e, c, alpha)
+	for seg: Array in streak_lines(e, c, alpha, flash_on):
+		canvas.draw_line(seg[0], seg[1], seg[2], 4.0, true)
 	var i := frame_of(kind, anim, now, int(e["id"]))
 	var tex := (s["frames"] as SpriteFrames).get_frame_texture(anim, i)
 	var pivot: Vector2 = s["pivots"][anim][i]
@@ -82,16 +97,19 @@ func draw(canvas: CanvasItem, e: Dictionary, now: int, alpha: float, shrink: flo
 	return true
 
 
-## 飛んでいる敵の後ろの速さの線(進む向きと逆へ。速いほど長い)。光ではなく線なので、白い光の設定とは別。
-static func _streaks(canvas: CanvasItem, e: Dictionary, c: Vector2, alpha: float) -> void:
+## 飛んでいる敵の後ろの速さの線 [[始め, 終わり, 色], ...](進む向きと逆へ。速いほど長い)。白い線が出ては消えるので、
+## 白い光を切っていれば引かない(INV-7。飛んでいるのは回りと目をつぶった絵で分かる)。
+static func streak_lines(e: Dictionary, c: Vector2, alpha: float, flash_on: bool) -> Array:
 	var v := Vector2(e["vel"][0], e["vel"][1])
-	if v.length() < 1.0:
-		return
+	if not flash_on or e["state"] != "fly" or v.length() < 1.0:
+		return []
 	var d := v.normalized()
 	var side := Vector2(-d.y, d.x)
 	var r: float = e["r"]
 	var length := clampf(v.length() * B.FLY_STREAK_PER_SPEED, B.FLY_STREAK_LEN[0], B.FLY_STREAK_LEN[1])
+	var out: Array = []
 	for k in B.FLY_STREAKS:
 		var off := side * r * 0.6 * (float(k) - float(B.FLY_STREAKS - 1) / 2.0)
 		var a := c - d * (r + 4.0) + off
-		canvas.draw_line(a, a - d * length * (1.0 if k == 1 else 0.7), Color(1, 1, 1, 0.55 * alpha), 4.0, true)
+		out.append([a, a - d * length * (1.0 if k == 1 else 0.7), Color(1, 1, 1, 0.55 * alpha)])
+	return out

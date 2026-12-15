@@ -1,4 +1,4 @@
-# 自分(殴る人)の形・骨・動き(待機・走る・殴る)。render.py が build(kit) を呼ぶ。右(+X)を向く。左向きは Godot の flip_h。
+# 自分(殴る人)の形・骨・動き(待機・走る・殴る・跳ぶ・避ける)。render.py が build(kit) を呼ぶ。右(+X)を向く。左向きは Godot の flip_h。
 # 部品は丸と角の丸い箱で、骨に親子付けする(重みは使わない)。手前(-Y)の手足は明るく、奥(+Y)の手足は少し暗い色。
 from palette import PALETTE as P
 
@@ -68,7 +68,17 @@ def build(kit):
                   "thigh_n": 40, "shin_n": -15}, offset=(0.12, -0.08))
     rig.pose(61, {**base, "spine": 20, "head": -10, "arm_n": 88, "fore_n": 8, "arm_f": -15, "fore_f": 75,
                   "thigh_n": 38, "shin_n": -18}, offset=(0.1, -0.07))
-    rig.pose(69, {**base, "spine": 8, "arm_n": 25, "fore_n": 95, "arm_f": 40, "fore_f": 100}, offset=(0, -0.03))
+    for f in (69, 70):  # 70 は 69 と同じ形: 後ろの動きの鍵が 61〜69 の曲がり方を変えない(殴るの絵を 0.5.0 のまま保つ)
+        rig.pose(f, {**base, "spine": 8, "arm_n": 25, "fore_n": 95, "arm_f": 40, "fore_f": 100}, offset=(0, -0.03))
+    # 跳ぶ(71 = 上がる: 膝を抱えて腕を振り上げる / 73 = 落ちる: 脚を伸ばして腕を広げる)。画面は上下の速さでコマを選んで止める
+    rig.pose(71, {"spine": 6, "head": -4, "thigh_n": 75, "shin_n": -100, "thigh_f": 20, "shin_f": -70,
+                  "arm_n": 150, "fore_n": 25, "arm_f": 120, "fore_f": 35}, offset=(0, 0.06))
+    rig.pose(73, {"spine": 2, "head": 4, "thigh_n": 25, "shin_n": -12, "thigh_f": -18, "shin_f": -22,
+                  "arm_n": 105, "fore_n": 30, "arm_f": 70, "fore_f": 45}, offset=(0, 0.0))
+    # 避ける(81〜86): 低く前へ踏み込み、腕を後ろへ流す(無敵の間)
+    for f, k in ((81, 0.6), (83, 1.0), (85, 1.0), (87, 1.0)):
+        rig.pose(f, {"spine": 45 * k, "head": -35 * k, "thigh_n": 70 * k, "shin_n": -85 * k, "thigh_f": -40 * k, "shin_f": -25 * k,
+                     "arm_n": -50 * k, "fore_n": 25, "arm_f": -65 * k, "fore_f": 20}, offset=(0.06 * k, -0.2 * k))
 
     return {
         "size_px": (256, 256),
@@ -78,5 +88,7 @@ def build(kit):
             "idle": {"start": 1, "end": 24, "step": 2, "loop": True},
             "run": {"start": 31, "end": 46, "step": 2, "loop": True},
             "hit": {"start": 51, "end": 68, "step": 2, "loop": False, "marks": {"hit": 57}},
+            "jump": {"start": 71, "end": 74, "step": 2, "loop": False},
+            "dodge": {"start": 81, "end": 86, "step": 2, "loop": False},
         },
     }

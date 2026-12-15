@@ -1,0 +1,24 @@
+{
+ "version": 1,
+ "name": "bullet",
+ "scale": 0.5,
+ "animations": {
+  "fly": {
+   "fps": 12.0,
+   "loop": false,
+   "frames": [
+    {
+     "x": 0,
+     "y": 0,
+     "w": 56,
+     "h": 56,
+     "pivot": [
+      28,
+      28
+     ],
+     "marks": []
+    }
+   ]
+  }
+ }
+}

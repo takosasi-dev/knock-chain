@@ -1,0 +1,41 @@
+{
+ "version": 1,
+ "name": "door",
+ "scale": 0.5,
+ "animations": {
+  "shut": {
+   "fps": 12.0,
+   "loop": false,
+   "frames": [
+    {
+     "x": 0,
+     "y": 0,
+     "w": 128,
+     "h": 224,
+     "pivot": [
+      64,
+      224
+     ],
+     "marks": []
+    }
+   ]
+  },
+  "open": {
+   "fps": 12.0,
+   "loop": false,
+   "frames": [
+    {
+     "x": 0,
+     "y": 224,
+     "w": 128,
+     "h": 224,
+     "pivot": [
+      64,
+      224
+     ],
+     "marks": []
+    }
+   ]
+  }
+ }
+}

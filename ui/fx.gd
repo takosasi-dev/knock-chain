@@ -1,4 +1,4 @@
-# 手応えの演出(共通 §4・D-12): world.events() を受けて、画面の揺れ(カメラのずれ)・白く光る敵・倒れた敵の消え方・連鎖数の跳ね・連鎖の合計の大きな表示・
+# 手応えの演出(共通 §4・D-12): world.events() を受けて、画面の揺れ(カメラのずれ)・白く光る敵・ボスの被弾の姿・倒れた敵の消え方・連鎖数の跳ね・連鎖の合計の大きな表示・
 # 爆発・地響き・湧きの輪、失敗の表示、ボスを倒した表示を持つ(部屋を抜けた時の評価は結果の画面 ui/result.gd)。
 # 判定はしない(INV-2)。時間は画面の時計(ms)。揺れ 0 ならずれは常に (0, 0)、光を切ったら光る敵を持たない(INV-7)。
 extends RefCounted
@@ -9,6 +9,8 @@ var shake_scale := 1.0  # 0・0.5・1(B.SHAKE_LEVELS)
 var flash_on := true
 var flashes := {}  # 敵の id → 光り始めた ms
 var downs := {}  # 敵の id → 倒れた ms
+var hurts := {}  # ボスの id → 被弾した ms(光の設定に関わらず記録する。被弾の姿は光ではない)
+var guards := {}  # 跳ね返した・盾で受けた敵とボスの id → その ms(光の設定に関わらず記録する。小さな盾の印を出す)
 var popup := {}  # {count, score, at}。連鎖の合計(1 つの連鎖に 1 回だけ)
 var bump_at := -100000  # 連鎖数が増えた ms
 var booms: Array = []  # 輪 {kind: boom|stomp|spawn, pos: Vector2, radius, at}
@@ -35,6 +37,7 @@ func on_event(e: Dictionary, now: int) -> void:
 			_shake(B.SHAKE_CHAIN_END, now)
 		"block", "boss_guard":
 			_flash(int(e["id"]), now)
+			guards[int(e["id"])] = now
 		"explode":
 			booms.append({"kind": "boom", "pos": Vector2(e["pos"][0], e["pos"][1]), "radius": float(e["radius"]), "at": now})
 			_shake(B.SHAKE_EXPLODE, now)
@@ -45,6 +48,7 @@ func on_event(e: Dictionary, now: int) -> void:
 			booms.append({"kind": "spawn", "pos": Vector2(e["pos"][0], e["pos"][1]), "radius": B.SPAWN_RING, "at": now})
 		"boss_hit":
 			_flash(int(e["id"]), now)
+			hurts[int(e["id"])] = now
 			_shake(B.SHAKE_BOSS_HIT, now)
 		"boss_down":
 			boss_down_at = now
@@ -108,6 +112,19 @@ func flash_ids(now: int) -> Array:
 	if not flash_on:
 		return []
 	return flashes.keys().filter(func(id: int) -> bool: return now - int(flashes[id]) < B.FLASH_MS)
+
+
+## 跳ね返した・盾で受けた印の進み(0〜1)。出していなければ -1。光を切っていても出す。
+func guard_t(id: int, now: int) -> float:
+	if not guards.has(id):
+		return -1.0
+	var t := float(now - int(guards[id])) / B.GUARD_MARK_MS
+	return t if t >= 0.0 and t < 1.0 else -1.0
+
+
+## ボスが被弾の姿でいるか(被弾から BOSS_HURT_MS の間)。光を切っていても真になる。
+func hurt(id: int, now: int) -> bool:
+	return hurts.has(id) and now - int(hurts[id]) < B.BOSS_HURT_MS
 
 
 ## 倒れた敵の消え具合(0 = 倒れた直後、1 = 消えた)。倒れていなければ -1。

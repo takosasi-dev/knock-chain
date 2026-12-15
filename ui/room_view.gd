@@ -38,6 +38,8 @@ var sheet: Dictionary = {}
 var art := EnemyArt.new()  # 敵とボスのシート
 var bg_sheet: Dictionary = {}  # 区域ごとの奥の背景(art_src/bg.py)
 var tile_sheet: Dictionary = {}  # 区域ごとの床・壁の模様(art_src/tiles.py)
+var door_sheet: Dictionary = {}  # 扉の閉じた・開いた(art_src/door.py)
+var bullet_sheet: Dictionary = {}  # 弾(art_src/bullet.py)
 var draws := 0  # 部屋を描いた回数(窓なしで全部の絵を描かせる tools/draw_probe.gd と --smoke が数える)
 var art_ms := 0.0  # 敵の絵のコマと回りの時計(ms)。ヒットストップの間は進めない(止めの間に飛んでいる敵が回り続けない)
 var hit_mark_frame := 0
@@ -59,6 +61,8 @@ func _ready() -> void:
 	sheet = Sprites.load_sheet("player")
 	bg_sheet = Sprites.load_sheet("bg")
 	tile_sheet = Sprites.load_sheet("tiles")
+	door_sheet = Sprites.load_sheet("door")
+	bullet_sheet = Sprites.load_sheet("bullet")
 	if not sheet.is_empty():
 		actor = Actor.new()
 		view.add_child(actor)
@@ -90,8 +94,20 @@ func start(id: String, retry: bool = false) -> void:
 	if smoke and not retry:
 		_inputs = Replay.expand(rec.get("inputs", []))
 		_input_pos = 0
-	snap = world.snapshot()
+	snap = take_snapshot()
 	queue_redraw()  # 奥の背景は部屋が替わった時だけ描き直す
+
+
+## world の snapshot に、描くためだけの値を足す: ボスが構えている攻撃(attack。構えの絵を攻撃ごとに描き分ける)。
+## core の snapshot(§9.3)には次の攻撃が無いので、ボスの体の attack を読むだけ(core は変えない・判定に使わない)。
+func take_snapshot() -> Dictionary:
+	var s := world.snapshot()
+	var boss := world.boss()
+	if boss != null:
+		for e: Dictionary in s["enemies"]:
+			if int(e["id"]) == boss.id:
+				e["attack"] = boss.attack
+	return s
 
 
 func set_effects(shake: float, flash: bool) -> void:
@@ -134,7 +150,7 @@ func _process(delta: float) -> void:
 			if world.state() != "playing":  # 失敗か抜けたかを出してから次へ(--smoke は待たない)
 				_wait_until = clock + (0 if smoke else (B.FAIL_MS if world.state() == "failed" else B.RESULT_DELAY_MS))
 				break
-		snap = world.snapshot()
+		snap = take_snapshot()
 		fx.on_chain_count(int(snap["chain"]["count"]), clock)
 	if _wait_until >= 0 and clock >= _wait_until:
 		_wait_until = -1
@@ -217,13 +233,18 @@ func _update_actor() -> void:
 				actor.show_anim("hit", face, hit_mark_frame)
 			else:
 				actor.show_anim("hit", face, actor.frame)
-		"jump", "dodge":  # 跳ぶ・避けるの絵はまだ無い(走るの 1 コマで止める)
-			actor.show_anim("run", face, 1, true)
+		"jump":  # 上がる間はコマ 0、落ちる間はコマ 1 で止める
+			actor.show_anim("jump", face, jump_frame(float(p["vel"][1])), true)
 		_:
 			actor.show_anim(anim, face)
 	var inv: int = p["invuln"]  # 無敵の間は点滅(薄い・普通をくり返す)
 	actor.modulate.a = 0.35 if inv > 0 and (inv / B.HURT_BLINK_TICKS) % 2 == 1 else (0.7 if inv > 0 else 1.0)
 	_player_anim = anim
+
+
+## 跳ぶの絵のコマ: 上がっている間(上向きの速さ)は 0、落ちている間は 1。
+static func jump_frame(vel_y: float) -> int:
+	return 0 if vel_y < 0.0 else 1
 
 
 ## 奥の背景(区域ごとの 1 枚。揺らさない: このノード自身に描き、揺れる view の下に敷く)。シートが無ければ何も描かない(画面の地の色)。
@@ -255,15 +276,25 @@ func _draw_view() -> void:
 	for r: Rect2 in RoomStore.solids_of(world.room):
 		_draw_solid(r)
 	var door := world.door_rect()
-	view.draw_rect(door, Kit.C_DOOR_OPEN if snap["door"]["open"] else Kit.C_DOOR_SHUT)
-	view.draw_rect(door, Kit.C_LINE, false, 3.0)
+	if door_sheet.is_empty():  # シートが無ければ形だけ
+		view.draw_rect(door, Kit.C_DOOR_OPEN if snap["door"]["open"] else Kit.C_DOOR_SHUT)
+		view.draw_rect(door, Kit.C_LINE, false, 3.0)
+	else:  # 扉の絵(art_src/door.py)は扉の当たりの四角をちょうど埋める
+		view.draw_texture_rect((door_sheet["frames"] as SpriteFrames).get_frame_texture("open" if snap["door"]["open"] else "shut", 0), door, false)
 	var lit := fx.flash_ids(now)
 	for e: Dictionary in snap["enemies"]:
 		_draw_enemy(e, now, int(e["id"]) in lit)
 	for bl: Dictionary in snap["bullets"]:
 		var bp := Vector2(bl["pos"][0], bl["pos"][1])
-		view.draw_circle(bp, B.BULLET_R + 2.0, Kit.C_LINE)
-		view.draw_circle(bp, B.BULLET_R, Kit.C_BULLET)
+		if bullet_sheet.is_empty():
+			view.draw_circle(bp, B.BULLET_R + 2.0, Kit.C_LINE)
+			view.draw_circle(bp, B.BULLET_R, Kit.C_BULLET)
+			continue
+		# 弾の絵(art_src/bullet.py)は回転対称のとげの玉。snapshot に弾の速さは無いので、向きではなく絵の時計で回す
+		var k := float(bullet_sheet["scale"])
+		view.draw_set_transform(bp, deg_to_rad(B.BULLET_SPIN_DEG) * art_ms / 1000.0, Vector2(k, k))
+		view.draw_texture((bullet_sheet["frames"] as SpriteFrames).get_frame_texture("fly", 0), -bullet_sheet["pivots"]["fly"][0])
+		view.draw_set_transform(Vector2.ZERO)
 	for ring: Dictionary in fx.boom_rings(now):  # 爆発の輪(半径は core の値)・地響きの床の波・湧いた所の輪
 		var rt: float = ring["t"]
 		var rp: Vector2 = ring["pos"]
@@ -326,7 +357,7 @@ func _draw_enemy(e: Dictionary, now: int, lit: bool) -> void:
 		a = 1.0 - t
 		shrink = t
 		r *= 1.0 - B.DOWN_SHRINK * t
-	if not art.draw(view, e, int(art_ms), a, shrink):
+	if not art.draw(view, e, int(art_ms), a, shrink, flash_on, fx.hurt(int(e["id"]), now)):
 		var kind: String = e["kind"]
 		view.draw_circle(c, r + 3.0, Color(Kit.C_LINE, a))
 		view.draw_circle(c, r, Color(Kit.C_BOSS[kind] if Flight.is_boss(kind) else Kit.C_ENEMY[kind], a))
@@ -337,12 +368,15 @@ func _draw_enemy(e: Dictionary, now: int, lit: bool) -> void:
 func _draw_enemy_marks(e: Dictionary, c: Vector2, r: float, lit: bool) -> void:
 	if lit:
 		view.draw_circle(c, r + 3.0, Color(1, 1, 1, 0.9))
+	var gt := fx.guard_t(int(e["id"]), clock)
+	if gt >= 0.0:  # 跳ね返した・盾で受けた: 前の上に小さな盾の印(光ではない形の合図。光を切っても出る)
+		_draw_guard_mark(c + Vector2(int(e["facing"]) * (r + 6.0), -r - 4.0), 1.0 - maxf(0.0, gt - 0.7) / 0.3)
 	if e["state"] != "stand":
 		return
 	if e["act"] == "windup":
 		_draw_telegraph(c, r, int(e["act_left"]))
 	elif Flight.is_boss(e["kind"]):
-		if e["act"] in ["attack", "drop"]:  # 突進・落下の間は体が痛い
+		if e["act"] in EnemyArt.HURTS_BODY:  # 突進・落下の間は体が痛い
 			view.draw_arc(c, r + 10.0, 0.0, TAU, 48, Kit.C_WARN, 6.0)
 	elif e["act"] == "attack":
 		if e["kind"] == "light":
@@ -350,6 +384,14 @@ func _draw_enemy_marks(e: Dictionary, c: Vector2, r: float, lit: bool) -> void:
 			view.draw_circle(fist, float(B.LIGHT_PUNCH[1]) * 0.5, Kit.C_WARN)
 		else:
 			view.draw_arc(c, r + 6.0, 0.0, TAU, 32, Kit.C_WARN, 4.0)
+
+
+## 小さな盾の印(幅 16 px ほど。上が平らで下が尖る)。a は薄さ(消える前の 3 割で薄れる)。
+func _draw_guard_mark(at: Vector2, a: float) -> void:
+	var pts := PackedVector2Array([at + Vector2(-8, -9), at + Vector2(8, -9), at + Vector2(8, 1), at + Vector2(0, 10), at + Vector2(-8, 1)])
+	view.draw_colored_polygon(pts, Color(Kit.C_GUARD, a))
+	pts.append(pts[0])
+	view.draw_polyline(pts, Color(Kit.C_LINE, a), 2.0, true)
 
 
 ## 予兆(FR-17): 頭の上の「!」と、縮んでいく輪。

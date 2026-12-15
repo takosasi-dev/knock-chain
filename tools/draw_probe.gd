@@ -1,5 +1,5 @@
 # 窓なしで部屋の画面に全部の絵を一度ずつ描かせる: 区域ごとの部屋(奥の背景と床の模様)に、敵 6 種とボス 4 体を
-# 状態(立つ・浮く・飛ぶ・倒れた)× 動き(act)の全部の組で並べ、光った・予兆・攻撃の印も重ねて描く。smoke の記録では出ない組も通す。
+# 状態(立つ・浮く・飛ぶ・倒れた)× 動き(act)の全部の組で並べ、光った・被弾・予兆・攻撃の印も重ねて描く。smoke の記録では出ない組も通す。
 # 実行: python tools/gd.py run res://tools/draw_probe.gd   SCRIPT ERROR が無く、全部の部屋で描けば DRAW_OK。
 extends SceneTree
 
@@ -48,7 +48,15 @@ func _run() -> void:
 					v.fx.downs[int(e["id"])] = v.clock - 100
 				if int(e["id"]) % 3 == k:
 					v.fx.flashes[int(e["id"])] = v.clock
+				if int(e["id"]) % 2 == k % 2:  # ボスの被弾の姿(0.5.1)も、普段の姿と交互に描く
+					v.fx.hurts[int(e["id"])] = v.clock
+					v.fx.guards[int(e["id"])] = v.clock  # 跳ね返した・盾で受けた印(0.5.1)
+				if B.BOSS.has(e["kind"]):  # ボスの構えは攻撃ごとの絵(0.5.1)。pattern の攻撃を順に替える
+					var pattern: Array = B.BOSS[e["kind"]]["pattern"]
+					e["attack"] = pattern[k % pattern.size()]
 			v.snap["enemies"] = combos
+			v.snap["bullets"] = [{"id": 1, "pos": [300.0, 200.0]}, {"id": 2, "pos": [700.0, 400.0]}]  # 弾の絵(0.5.1)
+			v.snap["door"]["open"] = k % 2 == 0  # 扉の開いた・閉じたの絵(0.5.1)
 			v.view.queue_redraw()
 			v.queue_redraw()
 			await process_frame
@@ -56,6 +64,7 @@ func _run() -> void:
 		print("DRAW %s combos=%d drawn=%d bg=%s tiles=%s sheets=%d" % [id, combos.size(), drawn, not v.bg_sheet.is_empty(),
 			not v.tile_sheet.is_empty(), v.art.sheets.size()])
 		ok = ok and drawn >= 3 and not v.bg_sheet.is_empty() and not v.tile_sheet.is_empty() and v.art.sheets.size() == EnemyArt.KINDS.size()
+		ok = ok and not v.door_sheet.is_empty() and not v.bullet_sheet.is_empty()
 		v.queue_free()
 		await process_frame
 	if ok:

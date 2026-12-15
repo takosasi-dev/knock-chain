@@ -183,7 +183,18 @@ ANIMS = {
     "float": (41, 45),
     "fly": (51, 59),
     "down": (61, 69),
+    # ボスだけ(0.5.1): 被弾(光を切っても分かる姿)と、攻撃ごとの構え(予兆。windup_<攻撃>)。69 の後ろに鍵を足すので、ボスの台本は 70 に 69 と同じ形を打つ
+    "hurt": (71, 79),
+    "windup_stomp": (81, 89),
+    "windup_rush": (91, 99),
+    "windup_volley": (101, 109),
+    "windup_drop": (111, 119),
 }
+
+
+def is_windup(name):
+    """予兆の構え(windup と windup_<攻撃>)。予兆の色の体を見せる動き。"""
+    return name.startswith("windup")
 
 
 def anim_table(names, loops=None):
@@ -202,27 +213,40 @@ def ranges_except(names, skip):
 
 def creature(kit, names, r_px, col, warn=0.75, squash=0.95, halo_at=1.1, eye_z=0.15, belly=True):
     """丸い体の生き物の土台: 体(普段と予兆の色の 2 つ。group "body" の下)・お腹・目 4 種・倒れた時の星と、動きごとの見せ分け。
-    返り値は (Puppet, R(m))。予兆の色の体は windup の間だけ、目は 開く(待機・歩く・構え・攻撃)・見開く(浮いた)・つぶる(飛んでいる)・X(倒れた)。"""
+    返り値は (Puppet, R(m))。予兆の色の体は構え(windup・windup_<攻撃>)の間だけ、目は 開く(待機・歩く・構え・攻撃)・見開く(浮いた)・
+    つぶる(飛んでいる・被弾)・X(倒れた)。"""
     R = m_of(r_px)
     pp = Puppet(kit)
+    warns = [n for n in names if is_windup(n)]
     pp.group("body", (0, 0, 0))
     pp.part("ball", "body_n", (R, R * squash, R), (0, 0, 0), col, "body")
-    pp.show("body_n", ranges_except(names, ["windup"]))
-    if "windup" in names:
+    pp.show("body_n", ranges_except(names, warns))
+    if warns:
         pp.part("ball", "body_w", (R, R * squash, R), (0, 0, 0), blend(col, P["warn"], warn), "body")
-        pp.show("body_w", [ANIMS["windup"]])
+        pp.show("body_w", [ANIMS[n] for n in warns])
     if belly:
         pp.part("ball", "belly", (R * 0.45, R * 0.12, R * 0.42), (R * 0.2, -R * 0.86 * squash, -R * 0.36), blend(col, P["eye_white"], 0.45), "body", line=None)
-        pp.show("belly", ranges_except(names, ["windup"]))
+        pp.show("belly", ranges_except(names, warns))
     ey = eyes(pp, "body", (0, 0, 0), R, z=eye_z)
     for n in ey["open"]:
-        pp.show(n, [ANIMS[a] for a in ("idle", "walk", "windup", "attack") if a in names])
-    for kind, anim in (("wide", "float"), ("shut", "fly"), ("x", "down")):
+        pp.show(n, [ANIMS[a] for a in names if a in ("idle", "walk", "attack") or is_windup(a)])
+    for kind, anims in (("wide", ["float"]), ("shut", ["fly", "hurt"]), ("x", ["down"])):
         for n in ey[kind]:
-            pp.show(n, [ANIMS[anim]])
+            pp.show(n, [ANIMS[a] for a in anims])
     for n in halo(pp, "root", (0, 0, R * halo_at), R):
         pp.show(n, [ANIMS["down"]])
     return pp, R
+
+
+def fan(pp, parent, at, aim_deg=0.0, spread=24.0, reach=0.7, size=0.13):
+    """扇撃ちの構え(windup_volley)の合図: 予兆の色の玉 3 つを at から前(aim_deg、+ は上)へ扇に並べる。group "fan" の scale でふくらませる。
+    どのボスでも扇撃ちの前はこの形(弾の色の玉が扇に並ぶ)。"""
+    pp.group("fan", at, parent)
+    for i in (-1, 0, 1):
+        a = math.radians(aim_deg + spread * i)
+        n = f"fan_{i + 1}"
+        pp.part("ball", n, (size, size, size), (at[0] + math.cos(a) * reach, at[1] - 0.2, at[2] + math.sin(a) * reach), P["warn"], "fan")
+        pp.show(n, [ANIMS["windup_volley"]])
 
 
 def info(names, size_px):

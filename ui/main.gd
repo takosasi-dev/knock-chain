@@ -397,14 +397,15 @@ func _smoke_end(finished: bool) -> void:
 		_smoke_best_chain, "".join(_smoke_grades), ",".join(_smoke_screens.keys()), saved.data["rooms"].size(), saved.areas_open(),
 		saved.setting("shake"), sfx.played, bgm.loaded()])
 	print("SMOKE areas_last=%d bad=%s" % [last_area(), _smoke_bad])
-	print("SMOKE art sheets=%d bg=%s tiles=%s draws=%d" % [room.art.sheets.size(), not room.bg_sheet.is_empty(), not room.tile_sheet.is_empty(),
-		room.draws])
+	print("SMOKE art sheets=%d bg=%s tiles=%s door=%s bullet=%s draws=%d" % [room.art.sheets.size(), not room.bg_sheet.is_empty(),
+		not room.tile_sheet.is_empty(), not room.door_sheet.is_empty(), not room.bullet_sheet.is_empty(), room.draws])
 	var ok: bool = finished and not saved.broken and area1.size() == 9 + 2 * (last_area() - 1) and _smoke_seen["room_clear"] == area1.size()
 	ok = ok and area1.all(func(id: String) -> bool: return saved.data["rooms"].has(id)) and saved.areas_open() == last_area() and last_area() == 4
 	ok = ok and _smoke_bad.is_empty() and _smoke_seen["boss_down"] == last_area()
 	ok = ok and bgm.loaded() == Bgm.TRACKS.size()  # 書き出しに曲(タイトルと区域 4 つ)が入っていること(読めない曲は音なしで続くので、ここで見る)
-	# 書き出しに敵とボスのシート・背景・床の模様が入っていること(読めないシートは丸や地の色で続くので、ここで見る)
+	# 書き出しに敵とボスのシート・背景・床の模様・扉・弾が入っていること(読めないシートは丸や地の色で続くので、ここで見る)
 	ok = ok and room.art.sheets.size() == EnemyArt.KINDS.size() and not room.bg_sheet.is_empty() and not room.tile_sheet.is_empty() and room.draws > 0
+	ok = ok and not room.door_sheet.is_empty() and not room.bullet_sheet.is_empty()
 	ok = ok and saved.setting("shake") != "full" and _smoke_best_chain >= 3 and _smoke_seen["collide"] > 0
 	for k: String in ["telegraph", "player_hurt", "block", "explode", "shot", "room_fail", "boss_hit", "boss_down", "spawn", "boss_stomp"]:
 		ok = ok and _smoke_seen[k] > 0

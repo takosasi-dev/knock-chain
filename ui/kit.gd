@@ -56,6 +56,7 @@ const C_TEXT := Color("#F6F1E7")
 const C_AIM := [Color("#F6F1E7"), Color("#F4D23C"), Color("#F29A3C"), Color("#E8553D")]  # 弱打・溜め 1・2・3
 const C_BOSS := {"boss_1": Color("#B8475A"), "boss_2": Color("#3F8F8A"), "boss_3": Color("#5B5FA8"), "boss_4": Color("#8E4FA0")}
 const C_SPAWN := Color("#7FC8A9")
+const C_GUARD := Color("#A8DCFF")  # 跳ね返した・盾で受けた印(予兆の橙・弾と紛れない薄い空色。tests/test_art.gd が色の差を見る)
 # 画面(タイトル・区域選択・結果・設定・一時停止)
 const C_BG := Color("#1B1820")
 const C_SHADE := Color(0.06, 0.05, 0.08, 0.78)  # 一時停止で部屋の上に重ねる
